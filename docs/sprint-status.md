@@ -65,8 +65,14 @@ cholinergic local neurons form a closed loop (1.6 mV per spike, 478 units of
 mutual input per cell) that sustains itself with every projection neuron
 silent; the measured eLN-to-PN coupling (0.6 mV per spike) is close to the
 source graph's 0.43 mV, so the unitary size was never the defect.
-Current best olfactory comparator: eLN rule plus adapt-low
-(benchmarks/olfactory-route-adapt-low.json).
+The [measured antennal lobe finding](findings/2026-09-13-measured-antennal-lobe.md)
+puts every retrieved measurement in at once (spikelets, gap coupling with
+electrical load, adaptation fitted to the coupled cells' own recordings): the
+graph now returns to silence after every odor, the late-odor Kenyon cell
+response is 2.7 to 4 percent and partly odor-specific; an 82 percent onset
+burst in the first 200 ms remains, because the probe's constant-current onset
+is unphysiological. Current best olfactory comparator:
+benchmarks/olfactory-route-measured-gap-adapt.json.
 
 **Previous sprint outcome:** the candidate rule and saved parameters work mechanically,
 but this attempt does not establish selective learning. Forward, backward,
@@ -91,7 +97,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 
 | Priority | Next investigation | Evidence needed before progressing |
 | --- | --- | --- |
-| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. Stage 2 adaptation (Seki 2010) done: odor code in range, cluster still sustains. eLN-to-PN coupling read from Yaksi 2010 Fig. 4C and tested; the closed eLN-to-eLN loop is the last self-sustaining structure. **Next, needs a source before running:** (a) Huang et al. 2010 (Neuron 67:1021) for the eLN-to-eLN mechanism and amplitude, or (b) refit adaptation to Seki 2010 Fig. 2 initial-versus-steady-state frequency curves. Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
+| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. Stage 2 adaptation (Seki 2010) done: odor code in range, cluster still sustains. eLN-to-PN coupling read from Yaksi 2010 Fig. 4C and tested; the closed eLN-to-eLN loop is the last self-sustaining structure. All measured antennal-lobe values now in the proxy; settling achieved; onset burst remains. **Next:** replace the constant-current odor onset with measured ORN transduction dynamics (Nagel and Wilson 2011) through the odor-world module, then re-evaluate the three olfactory targets; only after that, rerun the conditioning probe on the declared brain configuration. Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
 | 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |
