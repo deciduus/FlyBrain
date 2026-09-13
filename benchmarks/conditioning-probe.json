@@ -1,0 +1,32 @@
+{
+  "schema": "flybrain.synthetic_conditioning_probe.v1",
+  "circuit_run": "outputs/conditioning-circuit/20260913T085447619968Z-ee317956",
+  "mbon_id": 10704,
+  "teacher_id": 11900,
+  "side": "L",
+  "seed": 0,
+  "cue_size": 32,
+  "cue_partition": "Permutation of sorted ipsilateral eligible presynaptic indices: A first 32, B next 32, C first 16 of A plus next 16 unused. Inspection's bilateral cues are not used.",
+  "step_ms": 5,
+  "cue_current": 30.0,
+  "teacher_current": 30.0,
+  "eta": 0.003,
+  "minimum_fraction": 0.1,
+  "eligibility_tau_ms": 500.0,
+  "training_trials": 1,
+  "training_duration_ms": 8000,
+  "cue_duration_ms": 1000,
+  "teacher_pulse_ms": 20,
+  "conditions": [
+    {"name": "forward", "learning": true, "cue_start_ms": 0, "teacher_starts_ms": [200, 700, 1200, 1700]},
+    {"name": "frozen", "learning": false, "cue_start_ms": 0, "teacher_starts_ms": [200, 700, 1200, 1700]},
+    {"name": "backward", "learning": true, "cue_start_ms": 2020, "teacher_starts_ms": [0, 500, 1000, 1500]},
+    {"name": "unpaired", "learning": true, "cue_start_ms": 0, "teacher_starts_ms": [4000, 4500, 5000, 5500]},
+    {"name": "no_teacher_current", "learning": true, "cue_start_ms": 0, "teacher_starts_ms": []}
+  ],
+  "test_prestimulus_ms": 200,
+  "test_poststimulus_ms": 200,
+  "test_cues": ["A", "B", "C"],
+  "reset_policy": "Fresh NativeBrain for every training arm and cue test. Post tests import only the saved plastic state, then disable learning and clear eligibility traces. No neural dynamic checkpoint or body state is restored.",
+  "boundary": "One synthetic component trial per condition, no parameter search. All currents, timing, eta, tau, cue selection and edge mask are supplied hypotheses. Twenty-ms teaching pulses and five-ms spike-count updates are not an exact replication of Hige 2015. No body, sensory encoder, action or performance reward participates. No-teacher-current does not guarantee no endogenous teacher spikes. A fresh-state response is persistence of model parameters, not biological-duration retention."
+}
