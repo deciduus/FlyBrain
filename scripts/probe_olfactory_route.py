@@ -170,6 +170,21 @@ def adaptation_by_class(root: Path, ids: np.ndarray, classes: np.ndarray, table:
     return values
 
 
+def pn_to_eln_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
+    """Edges from class ALPN cells onto cholinergic antennal-lobe local neurons.
+
+    Huang et al. 2010 (doi:10.1016/j.neuron.2010.08.025): a 100 ms PN step evokes about
+    0.6 mV in the paired eLN, predominantly cholinergic; the source graph gives 0.72 mV
+    per single PN spike on these edges.
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    eln = (classes == "ALLN") & (consensus == "acetylcholine")
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero((classes == "ALPN")[sources] & eln[post])
+
+
 def orn_outgoing_edges(ids: np.ndarray, ptr: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """All outgoing edges of class olfactory cells (ORN terminals)."""
     sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
@@ -257,6 +272,11 @@ def run(plan_path: Path, output: Path) -> dict:
             raise ValueError("slow_inhibition requires a damping block and an object with fraction and tau_ms")
         graph_arrays = np.load(graph)
         slow_edges = slow_inhibition_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
+    pn_eln_weight = plan.get("pn_to_eln_weight")
+    pn_eln_edges = np.zeros(0, dtype=np.int64)
+    if pn_eln_weight is not None:
+        graph_arrays = np.load(graph)
+        pn_eln_edges = pn_to_eln_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
     modulator_zero = bool(plan.get("modulator_fast_weight_zero", False))
     mod_edges = np.zeros(0, dtype=np.int64)
     if modulator_zero:
@@ -352,6 +372,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
               "slow_inhibition": slow_plan, "slow_edges": int(len(slow_edges)),
               "modulator_fast_weight_zero": modulator_zero, "modulator_edges": int(len(mod_edges)),
+              "pn_to_eln_weight": pn_eln_weight, "pn_to_eln_edges": int(len(pn_eln_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
@@ -383,6 +404,8 @@ def run(plan_path: Path, output: Path) -> dict:
             model.weight[eln_eln_edges] = np.float32(eln_eln_weight)
         if len(mod_edges):
             model.weight[mod_edges] = np.float32(0.0)
+        if len(pn_eln_edges):
+            model.weight[pn_eln_edges] = np.float32(float(pn_eln_weight))
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
