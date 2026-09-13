@@ -1,0 +1,68 @@
+{
+  "schema": "flybrain.photoreceptor.plan.v1",
+  "name": "photoreceptor",
+  "spec": "docs/research/2026-09-13-photoreceptor-spec.md",
+  "status": "declared before any run; unit-tested on synthetic arrays; twelve retina-only full-graph comparisons of 2.5 s scheduled by section 7 of the spec",
+  "photoreceptor": {
+    "model": "juusola_hardie_2001_lognormal_adapting_v1",
+    "source": "Juusola and Hardie 2001, J Gen Physiol 117:3-25, doi:10.1085/jgp.117.1.3 (PMC2232468; text and Figures 3, 4, 6, 7 inspected)",
+    "preparation": "in vivo intracellular R1-R6, red-eyed wild-type Drosophila, 25 C, Gaussian contrast modulation (SD 0.35) on five adapting backgrounds",
+    "luminance_mapping": "renderer L = 1 is BG0 (about 3e6 effective photons/s); log10(L) is the source abscissa; L below 1e-4 (BG-4, about 300 photons/s) uses the BG-4 constants; declared, not a radiometric calibration",
+    "background_log10": [-4, -3, -2, -1, 0],
+    "contrast_gain_mv": {"values": [3, 10, 15, 17, 18], "basis": "Fig. 6A mid-band gain, graphical"},
+    "time_to_peak_ms": {"values": [33, 27, 24, 23, 21], "basis": "Fig. 6H filled squares, graphical; text: about 40 ms to about 20 ms"},
+    "lognormal_width": {"values": [0.42, 0.38, 0.35, 0.32, 0.29], "basis": "Fig. 7A half-width read at BG-4 and BG0, graphical; intermediates interpolated"},
+    "dead_time_ms": {"values": [22, 17, 13, 11, 10], "basis": "Fig. 6D, graphical; text about 25 to about 10 ms; recorded only, absorbed by the log-normal fit"},
+    "steady_depolarization_mv": {"values": [2, 9, 19, 25, 30], "basis": "Fig. 4E, graphical; legend: mean rises 28 mV from BG-4 to BG0; text: BG0 steady state is 39 +/- 9 percent of the 75 mV maximum dark impulse response"},
+    "background_tau_ms": {"value": 150.0, "basis": "Fig. 6A BG0 gain about 20 mV at 3 Hz and about 8 mV at 0.5 Hz, graphical; first-order high-pass with that attenuation has tau about 140 ms; from BG0 only"},
+    "contrast": "ln((L + 1e-4) / (B + 1e-4)); Weber contrast to first order",
+    "kernel": "log-normal exp(-(ln(t/tp))^2 / (2 sigma^2)), unit area, times G(B); 1 ms taps over 150 ms; luminance constant within each 5 ms bin; output is the bin-mean depolarization",
+    "voltage_clip_mv": [0.0, 75.0],
+    "voltage_clip_basis": "dark-adapted saturating impulse responses reach about 75 mV (Results, Fig. 3A)",
+    "not_modelled": ["temperature (part II, doi:10.1085/jgp.117.1.27, cited only)", "photon shot noise and bump noise", "separate membrane filter", "dead time", "acceptance angle and optics (see compound-eye calibration)"]
+  },
+  "current_conversion": {
+    "rule": "I = 30 * V / 30 mV = 1.0 current unit per mV of depolarization, clipped at 0",
+    "basis": "declared: the source's asymptotic bright-field drive (30 units at L = 1) is set equal to the measured BG0 steady state (30 mV); R1-R6 are graded in the fly and spiking LIF proxies here, a declared coarse approximation inherited from the source",
+    "consequence_under_proxy": "30 units is 133 Hz and the 75 mV clip about 240 Hz for an isolated model cell; hyperpolarizing transients are lost at the retina"
+  },
+  "lamina": {
+    "status": "unresolved; source lamina bias of 12 units on L1/L2/L3/L5 retained in every compared condition",
+    "evidence": "Zheng et al. 2006, J Gen Physiol 127:495-510, doi:10.1085/jgp.200509470 (PMC2151524; text and Fig. 2 inspected): graded phasic LMC hyperpolarization up to 45 mV, time-to-peak about 15-20 ms for bright 10 ms pulses versus about 30 ms in R1-R6 (Fig. 2H, graphical); Laughlin and Hardie 1978, J Comp Physiol A 128:319, doi:10.1007/BF00657606 (Crossref only; Calliphora and dragonfly; not retrieved)",
+    "reason": "no measured mapping from a non-spiking LMC voltage to a spiking-proxy current; the graph already contains the histaminergic R1-R6 to lamina edges, so an external LMC transform would count the synapse twice"
+  },
+  "comparator_flyvis": {
+    "source": "Lappalainen et al. 2024, Nature 634:1132, doi:10.1038/s41586-024-07939-3 (PMC11525180, Methods read)",
+    "input_stage": "luminance in [0, 1] added directly to photoreceptor voltage on a 721-column hexagonal lattice, 20 ms integration step, per-type time constants fitted to the optic-flow task; no transduction filter",
+    "license": "MIT code (github.com/TuragaLab/flyvis); checkpoint data terms not stated",
+    "use": "none imported; documents that flyvis is not a source of measured transduction constants"
+  },
+  "comparison": {
+    "script": "scripts/compare_photoreceptor_drive.py",
+    "step_ms": 5,
+    "prestimulus_ms": 500,
+    "stimulus_ms": 1000,
+    "poststimulus_ms": 1000,
+    "background_luminance": 0.0,
+    "stimulus_luminance": 1.0,
+    "stimuli": [
+      {"id": "step", "kind": "whole_field_step"},
+      {"id": "flicker", "kind": "whole_field_square_wave", "frequency_hz": 5.0},
+      {"id": "moving_bar", "kind": "azimuth_bar", "bar_width_deg": 60.0, "start_deg": -90.0, "end_deg": 90.0}
+    ],
+    "drives": ["source_encoder", "measured_photoreceptor"],
+    "lamina_bias": 12.0,
+    "brains": [
+      {"id": "source", "description": "pinned NativeBrain, unmodified"},
+      {"id": "calibrated", "configuration": "benchmarks/olfactory-route-measured-slow.json", "description": "configure_brain: measured antennal-lobe edge rules, damping, gap coupling and slow inhibition; stepped with Damping.step_with_current"}
+    ],
+    "readouts": {"t4": ["T4a", "T4b", "T4c", "T4d"], "t5": ["T5a", "T5b", "T5c", "T5d"], "lamina": ["L1", "L2", "L3", "L5"], "retina": "brain.retina indices"},
+    "settling": "first post-offset time at which the 100 ms moving mean of whole-graph spikes per bin is within 10 percent of the mean over the last 200 ms of the pre-stimulus window; not settled otherwise",
+    "predictions_before_run": [
+      "measured drive: onset transient near the 75 mV clip within about 50 ms of a dark-to-bright step, decaying towards 30 units over a few hundred ms; the source drive rises monotonically to 29.4 units with a 10 ms time constant and does not adapt",
+      "measured drive on flicker: every ON phase re-triggers a transient because the 150 ms background estimate never settles at 5 Hz; the source drive follows the square wave",
+      "no prediction is made about whole-graph totals, T4/T5 activity or settling; those are the measurements"
+    ],
+    "boundary": "retina only; no body, learning, decoder, reward or action; fresh brain state per run; every run 2.5 s simulated"
+  }
+}
