@@ -2,11 +2,22 @@
 
 A personal research playground for biomimetic AI anchored in measured fly-brain connectivity, exploring both natural capabilities and what can transfer to unfamiliar environments.
 
-Status: the local body viewer runs FlyGym 2.1.0 and MuJoCo 3.9.0 with procedural walking. A separate MaleCNS neural experiment now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its first recorded input comparisons and exact repeat check passed. Neural learning and brain-to-body coupling are not implemented yet.
+Status: a live MaleCNS service now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its neural readouts can drive the FlyGym/MuJoCo body through an explicit experimental adapter. The beacon stimulus feeds measured body heading back into the next sensory input. Dynamics and readout weights remain fixed; learning is off and natural walking competence is unvalidated.
 
 **Current priority, September 13:** build on the first whole-MaleCNS neural run to test biologically supported sensing, dynamics, plasticity, and memory. The body viewer is supporting equipment. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category; [brain runtime evidence](docs/brain-runtime-evidence.md) records the implemented first experiment.
 
 ## Run the brain experiment
+
+Start the body and neural services in separate terminals:
+
+```powershell
+.\scripts\start.ps1
+.\scripts\start_brain.ps1
+```
+
+Open the [live neural observatory](http://127.0.0.1:8767/), select **Connect body**, choose an input, and press **Play**. **Pause** freezes the neural run and releases the body connection. **Reset** clears neural state and also resets the body when body connection is selected. Manual body controls take over immediately. The [live runtime guide](docs/live-brain-runtime.md) documents the measured circuit readouts, engineered gait adapter, exact stepping, and recording API.
+
+The [highlight workflow](docs/live-highlights.md) captures a short left/right/beacon experiment and composes actual neural measurements and body frames into a shareable MP4, with its raw evidence retained locally.
 
 The [brain response report](http://127.0.0.1:8766/) shows recorded background, left-retinal, and right-retinal trials. The left trial repeated exactly after fresh construction. These are short fixed-dynamics runs, not a live display or a validated visual system.
 
@@ -47,7 +58,7 @@ The **Recorded runs** panel opens saved benchmark reports and appended research 
 
 The measured distance is horizontal displacement from the starting point, not path length. Equal forward drive can still drift sideways. The optimized runtime targets real time; the displayed simulation-speed factor reports measured progress and can fall below 1x when the machine cannot keep up.
 
-Trials automatically pause after 30 simulated seconds or 60 active wall seconds to bound unattended work. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly. Initial loading includes warming the compiled controller so its first action does not trigger compilation.
+Manual body trials automatically pause after 30 simulated seconds or 60 active wall seconds. The neural bridge instead advances the body in explicit 20 ms requests and waits between them, allowing longer connected experiments. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly. Initial loading includes warming the compiled controller so its first action does not trigger compilation.
 
 ## What has been measured
 
@@ -73,7 +84,7 @@ Activity and dashboard could provide access to the same experience and saved sta
 
 ## Exploration direction
 
-The first scene exposes locomotion cues and repeatable trials. The separate brain probe now records input and neural activity; a continuously interactive neural loop and a declared body readout are next candidates. Food placement and an agent interface remain optional environment experiments. Show enough information to understand what the model is responding to as each capability is added.
+The body scene exposes locomotion cues and repeatable trials. The neural observatory adds continuous full-graph activity, interactive retinal inputs, an optional body connection, and saved measurements. Food placement and an agent interface remain optional environment experiments. Show enough information to understand what the model is responding to as each capability is added.
 
 Keep the measured connectome central to model selection. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
@@ -83,7 +94,7 @@ The [research branch map](docs/research-branches.md) establishes three direction
 2. **Transfer to software tools: documented for later.** Test whether a resulting controller can acquire or retain competence through a bounded agent harness, including possible Ergod integration.
 3. **Alien scientist / space chemist: exploratory.** Keep an imaginative research direction spanning astrobiology, biochemistry, materials, propulsion, and novel engineering, with explicit hypotheses and checkable calculations or experiments.
 
-The earlier [controller research protocol](docs/controller-research.md) remains a supporting benchmark and separates our causal tests from causal reasoning by the controller. Its walking tests do not gate brain work. The current gait remains supporting machinery; the neural probe is separate and no Ergod adapter is implemented.
+The earlier [controller research protocol](docs/controller-research.md) remains a supporting benchmark and separates our causal tests from causal reasoning by the controller. Its walking tests do not gate brain work. The current procedural gait remains supporting machinery underneath the neural readout; no Ergod integration is implemented.
 
 Wings are part of the natural-capability direction. They are fixed geometry in the current walking model. The [wing-control roadmap](docs/wing-control-roadmap.md) identifies FlyBody as a candidate flight reference and separates wing mechanics, air forces, sensory feedback, and learned control. Its first proposed test measures wing/force response before attempting stabilization; flight is not implemented here yet.
 

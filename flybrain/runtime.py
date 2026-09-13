@@ -105,6 +105,7 @@ class FlyRuntime:
         self._sim = None
         self._fly = None
         self._camera = None
+        self._render_camera = None
         self._renderer = None
         self._controller = None
         self._preprogrammed = None
@@ -234,12 +235,19 @@ class FlyRuntime:
             preprogrammed_steps=preprogrammed,
         )
         reader = FastObservationReader(sim, fly)
+        render_camera = mujoco.MjvCamera()
+        mujoco.mjv_defaultCamera(render_camera)
+        render_camera.type = mujoco.mjtCamera.mjCAMERA_FREE
+        render_camera.distance = 8.5
+        render_camera.azimuth = 90.0
+        render_camera.elevation = -28.0
         controller.step(np.array([1.0, 1.0]), *reader.read())
         controller.reset(seed=SEED)
         thorax_idx = fly.get_bodysegs_order().index(BodySegment("c_thorax"))
 
         self._fly = fly
         self._camera = camera
+        self._render_camera = render_camera
         self._camera_id = mujoco.mj_name2id(
             sim.mj_model, mujoco.mjtObj.mjOBJ_CAMERA, camera.name
         )
@@ -439,7 +447,12 @@ class FlyRuntime:
             return
         from PIL import Image
 
-        self._renderer.update_scene(self._sim.mj_data, self._camera_id)
+        # A free MuJoCo camera with a refreshed world-space look-at point keeps
+        # the thorax centered while retaining a stable world orientation. This
+        # makes translation and turning visible without tying the view to the
+        # fly's changing heading.
+        self._render_camera.lookat[:] = self._sim.mj_data.xpos[self._reader.thorax_id]
+        self._renderer.update_scene(self._sim.mj_data, self._render_camera)
         frame = self._renderer.render()
         out = BytesIO()
         Image.fromarray(frame).save(out, format="JPEG", quality=86)

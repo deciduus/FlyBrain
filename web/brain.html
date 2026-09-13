@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#e9e5d3" />
+    <title>Ergod Fly · Neural observatory</title>
+    <link rel="stylesheet" href="./brain.css" />
+  </head>
+  <body>
+    <main class="brain-shell">
+      <header class="brain-masthead">
+        <div>
+          <p class="eyebrow">Ergod Fly · neural observatory</p>
+          <h1>See the signal, then the body.</h1>
+          <p class="lede">A live window into a fixed MaleCNS graph and its declared inputs.</p>
+        </div>
+        <div id="connection" class="connection" data-state="connecting" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span><span id="connection-text">Connecting to local brain…</span>
+        </div>
+      </header>
+
+      <section class="brain-toolbar" aria-label="Neural experiment controls">
+        <div class="run-actions" role="group" aria-label="Run controls">
+          <button id="play-button" class="button-primary" type="button">Play</button>
+          <button id="pause-button" type="button">Pause</button>
+          <button id="reset-button" class="button-quiet" type="button">Reset</button>
+        </div>
+        <label class="stimulus-control" for="stimulus-level"><span>Light level <b id="stimulus-value">—</b></span><input id="stimulus-level" type="range" min="0" max="1" step="0.01" value="0" disabled /></label>
+        <div id="preset-buttons" class="preset-buttons" role="group" aria-label="Stimulus presets"></div>
+        <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="observation-grid" aria-label="Live brain observations">
+        <article class="scene-card sensory-card" aria-labelledby="sensory-heading">
+          <header class="card-heading"><div><p class="eyebrow">What the brain receives</p><h2 id="sensory-heading">Sensory scene</h2></div><p id="stimulus-status" class="data-status">Waiting for the stimulus service</p></header>
+          <div id="stimulus-stage" class="stimulus-stage is-empty" aria-busy="true">
+            <canvas id="stimulus-preview" role="img" aria-label="Latest binned retinal luminance supplied to the brain" hidden></canvas>
+            <div id="stimulus-empty" class="empty-state"><span aria-hidden="true">◌</span><p>Service-supplied stimulus preview will appear here.</p></div>
+          </div>
+          <p id="stimulus-caption" class="caption">No stimulus data yet.</p>
+        </article>
+
+        <article class="scene-card body-card" aria-labelledby="body-heading">
+          <header class="card-heading"><div><p class="eyebrow">Optional physical response</p><h2 id="body-heading">Fly body</h2></div><button id="body-connect-button" class="body-connect" type="button" disabled>Connect body</button></header>
+          <p id="body-status" class="caption">Checking body connection</p>
+          <div id="body-stage" class="body-stage is-empty" aria-busy="true">
+            <img id="body-frame" alt="Latest FlyGym body frame connected to this brain experiment" hidden />
+            <div id="body-empty" class="empty-state"><span aria-hidden="true">✦</span><p>The physical body is not connected to this neural run.</p></div>
+          </div>
+          <p id="body-caption" class="caption">Neural mode only.</p>
+        </article>
+      </section>
+
+      <section class="activity-card" aria-labelledby="activity-heading">
+        <header class="card-heading"><div><p class="eyebrow">Recorded from the running graph</p><h2 id="activity-heading">Neural activity</h2></div><p id="activity-status" class="data-status">Waiting for sampled activity</p></header>
+        <div class="activity-summary">
+          <dl><div><dt>Neurons</dt><dd id="neuron-count">166,700</dd></div><div><dt>Active now</dt><dd id="active-count">—</dd></div><div><dt>Spikes / sample</dt><dd id="spike-count">—</dd></div><div><dt>Sim time</dt><dd id="sim-time">—</dd></div></dl>
+          <div class="readout-summary"><p class="eyebrow">Declared readout</p><p id="readout-text">No neural readout reported.</p><div id="readout-bars" class="readout-bars" aria-label="Service-supplied neural readout rates"></div></div>
+        </div>
+        <div class="trace-wrap">
+          <svg id="activity-trace" viewBox="0 0 600 150" role="img" aria-label="Recent service-supplied total neural activity trace" hidden><path id="activity-trace-path" d="" /><line id="activity-baseline" x1="42" y1="122" x2="586" y2="122" /></svg>
+          <div id="activity-empty" class="trace-empty">A trace appears after the service provides distinct timestamped samples.</div>
+          <div class="trace-scale"><span id="trace-start">—</span><span id="trace-range">Scale: —</span><span id="trace-end">—</span></div>
+        </div>
+      </section>
+
+      <section class="lower-grid">
+        <article class="connection-card" aria-labelledby="coupling-heading">
+          <p class="eyebrow">Connection boundary</p><h2 id="coupling-heading">Brain to body</h2>
+          <p id="coupling-mode" class="mode-pill">Awaiting runtime status</p>
+          <p id="coupling-text">The body connection is reported by the local brain service.</p>
+        </article>
+        <aside class="results-card" aria-labelledby="results-heading">
+          <p class="eyebrow">Saved work</p><h2 id="results-heading">Latest recorded probes</h2>
+          <p id="results-text">Brain probe results are stored locally.</p>
+          <a class="results-link" href="http://127.0.0.1:8766/" target="_blank" rel="noreferrer">Open recorded results</a>
+        </aside>
+      </section>
+
+      <details class="about-card"><summary>About this neural experiment</summary><div><p>This view reports activity from a 166,700-neuron MaleCNS graph. The model uses fixed dynamics; learning is off.</p><p>The sensory transform and brain-to-body readout are engineered interfaces. Body images come from the physics service; a paused body view is labeled after the control connection is released. These observations do not establish natural perception or learning.</p><p id="about-provenance">Local runtime provenance has not been reported yet.</p></div></details>
+    </main>
+    <script src="./brain.js"></script>
+  </body>
+</html>
