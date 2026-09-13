@@ -397,9 +397,9 @@ def run(plan_path: Path, output: Path) -> dict:
                 "readout_spikes": {r: int(c[:, col].sum()) for r, col in readout_cols.items()}}
         late = window_totals["post_late"]
         active_late = np.flatnonzero(late)
-        classes, per_class = np.unique(superclass[active_late], return_counts=True)
+        late_classes, per_class = np.unique(superclass[active_late], return_counts=True)
         summary["sustained"] = bool(late.sum() > 0)
-        summary["post_late_active_by_superclass"] = {str(k): int(v) for k, v in zip(classes, per_class)}
+        summary["post_late_active_by_superclass"] = {str(k): int(v) for k, v in zip(late_classes, per_class)}
         result["conditions"][name] = summary
         write_json(output / "run.json", result)
         stim = summary["windows"]["stimulus"]
