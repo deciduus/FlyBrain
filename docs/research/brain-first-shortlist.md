@@ -3,14 +3,18 @@
 **Decision date: September 13, 2026.** This plan is for biomimetic AI grounded
 in a measured fly nervous system, with room to explore what that system can
 do in unfamiliar environments. Natural fly responses are reference tests,
-not a ceiling on the project. The current viewer remains a working physical
-body with a procedural gait; it has no connectome or neural learning yet.
+not a ceiling on the project. The original body viewer provides physical
+simulation and a procedural gait; a separate neural service now supplies
+whole-graph activity and an explicit connection into that gait. Learning is off.
 
-**Execution update:** the separate whole-MaleCNS neural probe now runs locally.
-Graph import, short input comparisons, an exact repeated trial, and a small
-native/reference correctness check passed. See [runtime evidence](../brain-runtime-evidence.md).
-The plan below records the selection reasoning; biological validation,
-plasticity, and connection to the walking body remain future experiments.
+**Execution update:** the whole-MaleCNS neural service now drives the walking
+body through a declared adapter. Directional and physical-landmark experiments
+are recorded in the [findings index](../findings/README.md). Graph import,
+short input comparisons, exact repeated trials, and a small native/reference
+correctness check also passed; see [runtime evidence](../brain-runtime-evidence.md).
+The plan below preserves the selection reasoning and original experiment
+sequence. Biological validation and plasticity remain incomplete. The
+[organism goal](../organism-goal.md) records the current full objective.
 
 ## The foundation and the missing pieces
 

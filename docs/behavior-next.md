@@ -1,6 +1,11 @@
 # Next behavior experiment: visual orientation
 
-Status: proposed next experiment; this protocol is not implemented or measured yet.
+Status: original orientation protocol, now implemented and measured. The
+[first reference](findings/2026-09-13-orientation-reference.md) and
+[world-frame follow-up](findings/2026-09-13-world-frame-orientation.md) preserve
+the mixed results. The [physical arena](findings/2026-09-13-landmark-arena.md)
+adds geometry-derived sensory input. The [organism goal](organism-goal.md)
+records the current direction; the protocol below remains the design rationale.
 
 ## Purpose
 

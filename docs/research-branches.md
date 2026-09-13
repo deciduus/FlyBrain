@@ -4,6 +4,10 @@ Planning note, updated September 13, 2026. These are research directions for a s
 program of experiments. They are not Git branches, new tasks, product promises,
 or evidence that a capability already exists.
 
+The [persistent organism goal](organism-goal.md) records the accepted full
+objective, its three levels, current evidence and missing capabilities. The
+experiments below are steps toward that objective; they do not replace it.
+
 The present FlyGym/MuJoCo scene is useful supporting machinery: it provides a
 repeatable body, environment, and measured consequences. Its existing hybrid
 locomotion controller is a conventional motor controller, not a brain model,
