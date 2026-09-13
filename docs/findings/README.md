@@ -43,3 +43,5 @@ For a finding, record:
 5. The next action: retain, revise, investigate, or stop a hypothesis.
 
 A technical failure means the measurement is unavailable or invalid. It is not a failed biological hypothesis. A technically valid null or mixed result belongs in the record alongside a positive result.
+| [Measured timing rule](2026-09-13-timing-rule.md) | Handler 2019 kernel with a source-matched teaching block: forward depresses, backward potentiates, nothing else does; MBON11 unchanged because 79 percent of its odor drive came from fast dopamine edges | The rule now behaves as measured; the readout cell was driven by its teachers | Silence modulator fast weight, then rerun |
+| [Modulator wires silenced](2026-09-13-modulator-zero.md) | Regime holds (10 of 10 settle); MBON11 baseline falls to zero; backward potentiation gives the first synapse-driven readout change (3.6 spikes), not cue-specific | Mechanism chain complete end to end; KC-to-MBON drive too weak versus measured MBON-gamma1pedc responses (about 118 spikes per odor, Hige 2015) | Compare KC-to-MBON strength and MBON odor firing against recordings; declare; rerun |
