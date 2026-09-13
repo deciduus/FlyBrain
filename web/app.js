@@ -35,6 +35,7 @@
     metricRtf: document.querySelector('#metric-rtf'),
     physics: document.querySelector('#physics-label'),
     controller: document.querySelector('#controller-label'),
+    brainControl: document.querySelector('#brain-control-state'),
     bodyTilt: document.querySelector('#body-tilt'),
     bodyHeight: document.querySelector('#body-height'),
     observationStatus: document.querySelector('#observation-status'),
@@ -91,6 +92,7 @@
 
   function setText(element, value) { element.textContent = value; }
   function ready(state) { return Boolean(state && state.status === 'ready'); }
+  function neuralControl(state) { return Boolean(state && state.bridge && state.bridge.connected); }
   function complete(state) { return Boolean(state && (state.trial_complete === true || state.pause_reason === 'trial_limit')); }
   function validFrameId(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
   function frameId(state) { return validFrameId(state && state.frame_id); }
@@ -107,7 +109,7 @@
 
   function updateReadings(state) {
     if (!ready(state)) {
-      [els.metricTime, els.metricDistance, els.metricRtf, els.physics, els.controller].forEach((element) => setText(element, '—'));
+      [els.metricTime, els.metricDistance, els.metricRtf, els.physics, els.controller, els.brainControl].forEach((element) => setText(element, '—'));
       return;
     }
     setText(els.metricTime, number(state.sim_time_s, 's'));
@@ -115,6 +117,7 @@
     setText(els.metricRtf, Number.isFinite(state.real_time_factor) ? state.real_time_factor.toFixed(2) + '×' : '—');
     setText(els.physics, state.physics_label || '—');
     setText(els.controller, state.controller_label || '—');
+    setText(els.brainControl, neuralControl(state) ? 'Neural readout → procedural gait' : 'Not connected · manual control');
   }
 
   function renderLegRows(legs) {
@@ -258,7 +261,7 @@
     if (complete(state)) return 'Trial complete — reset to begin again.';
     if (freshnessState === 'simulation-stalled') return 'The simulation clock has not advanced; holding the last rendered frame.';
     if (freshnessState === 'frame-stalled') return 'Simulation is progressing; waiting for a newer camera frame.';
-    return state.paused ? 'Paused at the last rendered state.' : 'Current frame from the live walking-body simulation. It may run slower than real time.';
+    return neuralControl(state) ? 'Body advances with each neural command; physical heading returns to the brain experiment.' : state.paused ? 'Paused at the last rendered state.' : 'Current frame from the live walking-body simulation. It may run slower than real time.';
   }
 
   function queueFrame(state, force) {
@@ -284,9 +287,9 @@
     });
     els.pause.disabled = !available || finished;
     els.reset.disabled = !available;
-    setText(els.pause, finished ? 'Trial complete' : available && state.paused ? 'Resume simulation' : 'Pause simulation');
+    setText(els.pause, neuralControl(state) ? 'Take manual control' : finished ? 'Trial complete' : available && state.paused ? 'Resume simulation' : 'Pause simulation');
     els.focusPause.disabled = !available || finished;
-    setText(els.focusPause, finished ? 'Trial complete' : available && state.paused ? 'Resume simulation' : 'Pause simulation');
+    setText(els.focusPause, neuralControl(state) ? 'Take manual control' : finished ? 'Trial complete' : available && state.paused ? 'Resume simulation' : 'Pause simulation');
   }
 
   function updateFreshness(state) {
@@ -330,7 +333,7 @@
     if (status === 'ready') {
       const finished = complete(state);
       els.connection.dataset.state = freshnessState === 'simulation-stalled' ? 'stalled' : freshnessState === 'frame-stalled' ? 'waiting-frame' : status;
-      setText(els.statusText, finished ? 'Trial complete — reset to begin again' : state.paused ? 'Simulation paused' : freshnessState === 'simulation-stalled' ? 'Simulation update stalled' : freshnessState === 'frame-stalled' ? 'Waiting for a newer camera frame' : 'Simulation live');
+      setText(els.statusText, neuralControl(state) ? 'Neural body connection' : finished ? 'Trial complete — reset to begin again' : state.paused ? 'Simulation paused' : freshnessState === 'simulation-stalled' ? 'Simulation update stalled' : freshnessState === 'frame-stalled' ? 'Waiting for a newer camera frame' : 'Simulation live');
       if (finished) {
         els.sceneStage.setAttribute('aria-busy', 'false');
         setText(els.sceneCaption, frameCaption(state));
@@ -614,7 +617,7 @@
   });
 
   function pollStateWhenDue() {
-    const cadence = ready(lastState) && !lastState.paused ? LIVE_POLL_MS : PAUSED_POLL_MS;
+    const cadence = ready(lastState) && (!lastState.paused || neuralControl(lastState)) ? LIVE_POLL_MS : PAUSED_POLL_MS;
     if (!statePending && performance.now() - lastStatePollAt >= cadence) readState();
   }
 

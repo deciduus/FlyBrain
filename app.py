@@ -142,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
                 "wings": "Visible fixed wing geometry; no wing joints or actuators in this configuration",
                 "flight": "Not simulated; an articulated flight model is a separate experiment",
                 "sensing": "Direct simulator measurements; no calibrated biological sensory encoding",
+                "neural_bridge": "Explicit attached owner and ordered motor steps; paused between bounded physics advances",
             },
             "versions": {
                 "flygym": importlib.metadata.version("flygym"),

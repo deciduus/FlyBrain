@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass
 from io import BytesIO
 import os
@@ -24,6 +25,39 @@ FRAME_INTERVAL_WALL_S = 1 / 24
 MAX_SIM_TIME_S = 30.0
 MAX_ACTIVE_WALL_TIME_S = 60.0
 PHYSICS_STEPS_PER_BATCH = 25
+MAX_NEURAL_STEP_S = 0.05
+
+
+def validate_neural_step(payload: dict[str, Any], timestep: float) -> tuple[tuple[float, float], int]:
+    """Validate a bounded motor command before touching any simulator state."""
+    if isinstance(timestep, bool) or not isinstance(timestep, (float, int)) or not math.isfinite(timestep) or timestep <= 0:
+        raise ValueError("Physics timestep must be finite and positive.")
+    _bridge_identifier(payload)
+    drive = payload.get("drive")
+    if not isinstance(drive, (list, tuple)) or len(drive) != 2:
+        raise ValueError("Neural drive must contain left and right amplitudes.")
+    if any(isinstance(value, bool) or not isinstance(value, (float, int))
+           or not math.isfinite(value) or not 0 <= value <= 1.4 for value in drive):
+        raise ValueError("Neural drive amplitudes must be finite numbers from 0 to 1.4.")
+    duration = payload.get("duration_s")
+    if isinstance(duration, bool) or not isinstance(duration, (float, int)):
+        raise ValueError("Neural step duration must be a number of seconds.")
+    if not math.isfinite(duration) or not timestep <= duration <= MAX_NEURAL_STEP_S:
+        raise ValueError("Neural step duration must be at least one physics tick and at most 0.05 seconds.")
+    steps = round(duration / timestep)
+    if not math.isclose(steps * timestep, duration, rel_tol=0, abs_tol=1e-10):
+        raise ValueError("Neural step duration must be an exact multiple of the physics timestep.")
+    sequence = payload.get("sequence")
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+        raise ValueError("Neural step sequence must be a positive integer.")
+    return (float(drive[0]), float(drive[1])), steps
+
+
+def _bridge_identifier(payload: dict[str, Any]) -> str:
+    bridge_id = payload.get("bridge_id")
+    if not isinstance(bridge_id, str) or not bridge_id.strip() or len(bridge_id) > 128:
+        raise ValueError("A nonempty bridge_id of at most 128 characters is required.")
+    return bridge_id
 
 
 @dataclass
@@ -53,11 +87,15 @@ class FlyRuntime:
             "wall_time_s": 0.0,
             "real_time_factor": 0.0,
             "fly_position_mm": [0.0, 0.0, 0.0],
+            "heading_rad": 0.0,
             "distance_mm": 0.0,
             "control": "idle",
             "controller_label": "FlyGym hybrid turning controller",
             "physics_label": "MuJoCo 3.9 CPU physics",
             "connectome_loaded": False,
+            "control_source": "manual",
+            "bridge": {"connected": False, "id": None, "last_sequence": 0,
+                       "drive": [0.0, 0.0], "last_step_duration_s": 0.0},
             "seed": SEED,
             "trial_complete": False,
             "pause_reason": "reset",
@@ -79,6 +117,8 @@ class FlyRuntime:
         self._reader = None
         self._observer = None
         self._signals = None
+        self._bridge_id: str | None = None
+        self._bridge_sequence = 0
 
     def start(self) -> None:
         CACHE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -224,6 +264,7 @@ class FlyRuntime:
             self._state["status"] = "ready"
 
     def _reset_trial(self) -> None:
+        self._revoke_neural()
         sim = self._sim
         sim.reset()
         self._controller.reset(seed=SEED)
@@ -286,6 +327,76 @@ class FlyRuntime:
     def _position(self):
         return self._sim.mj_data.xpos[self._reader.thorax_id]
 
+    def _heading(self) -> float:
+        rotation = self._sim.mj_data.xmat[self._reader.thorax_id].reshape(3, 3)
+        return math.atan2(float(rotation[1, 0]), float(rotation[0, 0]))
+
+    def _revoke_neural(self) -> None:
+        """Invalidate old motor packets when a person takes over or resets."""
+        self._bridge_id = None
+        self._bridge_sequence = 0
+        with self._lock:
+            self._state.update(
+                control_source="manual",
+                controller_label="FlyGym hybrid turning controller",
+                bridge={"connected": False, "id": None, "last_sequence": 0,
+                        "drive": [0.0, 0.0], "last_step_duration_s": 0.0},
+            )
+            if self._state["control"] == "neural":
+                self._state["control"] = "idle"
+
+    def _attach_neural(self, payload: dict[str, Any]) -> None:
+        bridge_id = _bridge_identifier(payload)
+        if self._bridge_id is not None:
+            if self._bridge_id != bridge_id:
+                raise ValueError("Another neural connection owns the body. Detach or reset first.")
+            return
+        self._end_active_segment()
+        self._bridge_id = bridge_id
+        self._bridge_sequence = 0
+        with self._lock:
+            self._state.update(
+                control_source="neural",
+                controller_label="MaleCNS readout through procedural FlyGym gait",
+                bridge={"connected": True, "id": bridge_id, "last_sequence": 0,
+                        "drive": [0.0, 0.0], "last_step_duration_s": 0.0},
+            )
+        self._publish_frame(force=True)
+        self._publish_state(paused=True, control="neural", trial_complete=False,
+                            pause_reason="neural_waiting", force_observation=True)
+
+    def _advance_neural(self, payload: dict[str, Any]) -> None:
+        drive, steps = validate_neural_step(payload, float(self._sim.timestep))
+        bridge_id = _bridge_identifier(payload)
+        if self._bridge_id is None or bridge_id != self._bridge_id:
+            raise ValueError("Neural connection is stale or detached. Attach explicitly before stepping.")
+        sequence = payload["sequence"]
+        if sequence != self._bridge_sequence + 1:
+            raise ValueError("Neural step is repeated or out of order.")
+        if not self._state_value("paused"):
+            raise ValueError("Neural steps require the body to wait between commands.")
+        signal = self._np.asarray(drive, dtype=float)
+        self._start_active_segment()
+        try:
+            for _ in range(steps):
+                joint_angles, adhesion = self._controller.step(signal, *self._reader.read())
+                self._reader.apply(joint_angles, adhesion)
+                self._sim.step()
+        except Exception:
+            self._revoke_neural()
+            raise
+        finally:
+            self._end_active_segment()
+        self._bridge_sequence = sequence
+        with self._lock:
+            self._state["bridge"].update(
+                last_sequence=sequence, drive=list(drive),
+                last_step_duration_s=steps * float(self._sim.timestep),
+            )
+        self._publish_frame(force=False)
+        self._publish_state(paused=True, control="neural", pause_reason="neural_waiting",
+                            force_observation=True)
+
     def _publish_state(
         self,
         *,
@@ -317,6 +428,7 @@ class FlyRuntime:
                 wall_time_s=active_wall_s,
                 real_time_factor=rtf,
                 fly_position_mm=[float(x) for x in position],
+                heading_rad=self._heading(),
                 distance_mm=distance,
                 observability=observability,
             )
@@ -351,6 +463,7 @@ class FlyRuntime:
         try:
             action = command.payload.get("action")
             if action == "pause":
+                self._revoke_neural()
                 self._publish_frame(force=True)
                 self._end_active_segment()
                 self._publish_state(
@@ -359,6 +472,7 @@ class FlyRuntime:
             elif action == "resume":
                 if self._state_value("trial_complete"):
                     raise ValueError("Trial complete; reset to begin again.")
+                self._revoke_neural()
                 self._start_active_segment()
                 self._publish_state(
                     paused=False, pause_reason="running", force_observation=True
@@ -376,6 +490,7 @@ class FlyRuntime:
                     raise ValueError("Unknown control. Use idle, forward, left, or right.")
                 if self._state_value("trial_complete"):
                     raise ValueError("Trial complete; reset to begin again.")
+                self._revoke_neural()
                 # Selecting a locomotion control starts the trial immediately.
                 self._start_active_segment()
                 self._publish_state(
@@ -384,8 +499,19 @@ class FlyRuntime:
                     pause_reason="running",
                     force_observation=True,
                 )
+            elif action == "neural_attach":
+                self._attach_neural(command.payload)
+            elif action == "neural_step":
+                self._advance_neural(command.payload)
+            elif action == "neural_detach":
+                if _bridge_identifier(command.payload) != self._bridge_id:
+                    raise ValueError("Neural connection is stale or already detached.")
+                self._revoke_neural()
+                self._end_active_segment()
+                self._publish_frame(force=True)
+                self._publish_state(paused=True, pause_reason="neural_detached", force_observation=True)
             else:
-                raise ValueError("Unknown action. Use pause, resume, reset, or control.")
+                raise ValueError("Unknown action. Use pause, resume, reset, control, or a neural bridge action.")
             command.result = self.get_state()
         except Exception as exc:
             command.error = exc
