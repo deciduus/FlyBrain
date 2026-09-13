@@ -2,9 +2,20 @@
 
 A personal research playground for biomimetic AI anchored in measured fly-brain connectivity, exploring both natural capabilities and what can transfer to unfamiliar environments.
 
-Status: the first local body-and-controller baseline is implemented. FlyGym 2.1.0 and MuJoCo 3.9.0 run in an isolated project environment; the browser displays frames from the actual physics simulation. A whole-brain connectome and online learning are not loaded yet.
+Status: the local body viewer runs FlyGym 2.1.0 and MuJoCo 3.9.0 with procedural walking. A separate MaleCNS neural experiment now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its first recorded input comparisons and exact repeat check passed. Neural learning and brain-to-body coupling are not implemented yet.
 
-**Current priority, September 13:** reproduce an inspectable whole-MaleCNS neural baseline, then test biologically supported sensing, dynamics, plasticity, and memory. The body viewer is supporting equipment. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category and specifies the next bounded experiment. Additional walking features and a reduced-circuit curriculum are not prerequisites for starting the brain.
+**Current priority, September 13:** build on the first whole-MaleCNS neural run to test biologically supported sensing, dynamics, plasticity, and memory. The body viewer is supporting equipment. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category; [brain runtime evidence](docs/brain-runtime-evidence.md) records the implemented first experiment.
+
+## Run the brain experiment
+
+The [brain response report](http://127.0.0.1:8766/) shows recorded background, left-retinal, and right-retinal trials. The left trial repeated exactly after fresh construction. These are short fixed-dynamics runs, not a live display or a validated visual system.
+
+```powershell
+.\scripts\brain_runtime_setup\run_probe.ps1
+.\scripts\start_brain_report.ps1
+```
+
+Each invocation saves a new run under `outputs/brain-probe`. To reproduce the isolated Windows neural setup, run `.\scripts\brain_runtime_setup\setup.ps1`; it downloads the pinned source and approximately 1.1 GB of official data. Its packages and compiler remain separate from the FlyGym environment. See the [runtime evidence](docs/brain-runtime-evidence.md) for exact versions, checks, and limits.
 
 ## Start the local playground
 
@@ -62,7 +73,7 @@ Activity and dashboard could provide access to the same experience and saved sta
 
 ## Exploration direction
 
-The first scene exposes locomotion cues and repeatable trials. The next research milestone is a measured-connectome neural runtime with observable input, activity, and readout. Food placement and an agent interface remain optional environment experiments. Show enough information to understand what the model is responding to as each capability is added.
+The first scene exposes locomotion cues and repeatable trials. The separate brain probe now records input and neural activity; a continuously interactive neural loop and a declared body readout are next candidates. Food placement and an agent interface remain optional environment experiments. Show enough information to understand what the model is responding to as each capability is added.
 
 Keep the measured connectome central to model selection. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
@@ -72,7 +83,7 @@ The [research branch map](docs/research-branches.md) establishes three direction
 2. **Transfer to software tools: documented for later.** Test whether a resulting controller can acquire or retain competence through a bounded agent harness, including possible Ergod integration.
 3. **Alien scientist / space chemist: exploratory.** Keep an imaginative research direction spanning astrobiology, biochemistry, materials, propulsion, and novel engineering, with explicit hypotheses and checkable calculations or experiments.
 
-The earlier [controller research protocol](docs/controller-research.md) remains a supporting benchmark and separates our causal tests from causal reasoning by the controller. Its walking tests do not gate brain work. The current gait remains supporting machinery; no brain model or Ergod adapter is implemented.
+The earlier [controller research protocol](docs/controller-research.md) remains a supporting benchmark and separates our causal tests from causal reasoning by the controller. Its walking tests do not gate brain work. The current gait remains supporting machinery; the neural probe is separate and no Ergod adapter is implemented.
 
 Wings are part of the natural-capability direction. They are fixed geometry in the current walking model. The [wing-control roadmap](docs/wing-control-roadmap.md) identifies FlyBody as a candidate flight reference and separates wing mechanics, air forces, sensory feedback, and learned control. Its first proposed test measures wing/force response before attempting stabilization; flight is not implemented here yet.
 

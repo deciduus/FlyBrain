@@ -12,6 +12,11 @@ procedural controller. It has no connectome, neural dynamics, visual circuit,
 or learning loop. The neural, visual, and connectome extensions below are not
 installed or running here.
 
+**Execution follow-up:** after this source review, a separate full-MaleCNS
+neural probe was installed and run. It uses synthetic retinal-population input;
+none of the proposed calibrated vision or brain-to-body integrations below
+was implemented. See [current runtime evidence](../brain-runtime-evidence.md).
+
 ## How these leads are ranked
 
 1. Direct anatomical and physiological constraints rank ahead of an attractive

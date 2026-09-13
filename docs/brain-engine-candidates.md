@@ -2,6 +2,8 @@
 
 **Audit date:** 2026-09-13. **Decision scope:** choose a runnable starting engine while keeping the complete measured male fly CNS as the architectural substrate. Natural fly behavior is the first validation anchor, not a ceiling on later capability. No candidate has demonstrated the general capacity of a biological fly, and the public MaleCNS release is a connectome dataset rather than an official neural-dynamics engine.
 
+**Later execution in this session:** the selected DOOMFLY core now runs on this Windows machine. The [local runtime evidence](brain-runtime-evidence.md) records graph counts, fixed-input trials, timing, and reset checks. Hardware-unverified statements below describe the initial source audit, not the subsequent local experiment.
+
 ## Decision
 
 Start with **DOOMFLY's loss-accounted MaleCNS importer and native event-driven CPU engine**, without its Doom-specific vision, controls, or unvalidated learning branch. Preserve the official MaleCNS graph and identifiers as an immutable provenance layer. Use the **Shiu et al. Brian2 model** as the scientific reference for the first dynamics and perturbation tests, and use **Eon's multi-backend implementation** as a parity and performance reference rather than as the biological substrate.

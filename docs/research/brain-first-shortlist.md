@@ -6,6 +6,12 @@ do in unfamiliar environments. Natural fly responses are reference tests,
 not a ceiling on the project. The current viewer remains a working physical
 body with a procedural gait; it has no connectome or neural learning yet.
 
+**Execution update:** the separate whole-MaleCNS neural probe now runs locally.
+Graph import, short input comparisons, an exact repeated trial, and a small
+native/reference correctness check passed. See [runtime evidence](../brain-runtime-evidence.md).
+The plan below records the selection reasoning; biological validation,
+plasticity, and connection to the walking body remain future experiments.
+
 ## The foundation and the missing pieces
 
 [Google and Janelia's MaleCNS release](https://www.research.google/blog/a-connectomics-milestone-mapping-the-complete-male-fly-brain/)
@@ -151,6 +157,7 @@ say what the neural system learned, what the harness supplied, and what still
 works when either contribution is removed. That leaves the ambition open
 while making progress attributable.
 
-**Work completed in this review:** source/code comparison, original-post
-tracing, private-project transfer audit, and design updates. No new brain
-engine, neural data, plasticity rule, or body integration was installed or run.
+**Work completed:** source/code comparison, original-post tracing, private-project
+transfer audit, and design updates, followed by the authorized full-graph local
+test. Official data and the pinned native engine are installed in an isolated
+environment. No plasticity rule or brain-to-body integration was added.

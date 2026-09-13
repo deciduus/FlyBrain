@@ -10,7 +10,7 @@
   <body>
     <main class="station-shell">
       <header class="masthead">
-        <div class="brand-line"><p class="eyebrow">Field station 01</p><h1>Ergod Fly</h1><p class="lede">A personal window into one simulated fly.</p></div>
+        <div class="brand-line"><p class="eyebrow">Field station 01</p><h1>Ergod Fly</h1><p class="lede">A personal window into one simulated fly. <a href="http://127.0.0.1:8766/">Brain experiment results</a></p></div>
         <div class="connection" aria-live="polite"><span id="status-dot" class="status-dot" aria-hidden="true"></span><span id="status-text">Connecting to the experiment…</span></div>
       </header>
 
@@ -45,7 +45,7 @@
           <p class="eyebrow">Live readings</p><h2 id="readings-heading">Trial notes</h2>
           <dl class="metrics"><div><dt>Sim time</dt><dd id="metric-time">—</dd></div><div><dt>From start</dt><dd id="metric-distance">—</dd></div><div><dt>Simulation speed</dt><dd id="metric-rtf">—</dd></div></dl>
           <p class="metric-note">1× = real time</p>
-          <dl class="method-notes"><div><dt>Physics</dt><dd id="physics-label">—</dd></div><div><dt>Controller</dt><dd id="controller-label">—</dd></div><div><dt>Brain</dt><dd>Not loaded · learning off</dd></div></dl>
+          <dl class="method-notes"><div><dt>Physics</dt><dd id="physics-label">—</dd></div><div><dt>Controller</dt><dd id="controller-label">—</dd></div><div><dt>Brain</dt><dd>Separate experiment · not controlling this body</dd></div></dl>
         </aside>
       </section>
 
@@ -64,7 +64,7 @@
         </aside>
       </section>
 
-      <details class="about-card"><summary>About this experiment</summary><div class="about-content"><p>Local physics body with a procedural FlyGym locomotion controller. No connectome or brain model is loaded, and nothing is learning.</p><p>Wings are visible but fixed in this walking model. Flight control is a separate experiment.</p><p>Leg values are simulator knee angles and adhesion commands, not neural activity or confirmed ground contact.</p><p id="source-links">Framework: <a href="https://neuromechfly.org/" target="_blank" rel="noreferrer">FlyGym / NeuroMechFly</a>.</p><p id="runtime-details" class="runtime-details" hidden></p></div></details>
+      <details class="about-card"><summary>About this experiment</summary><div class="about-content"><p>Local physics body with a procedural FlyGym locomotion controller. The separate MaleCNS brain experiment records neural activity; it is not connected to this body, and learning is off.</p><p>Wings are visible but fixed in this walking model. Flight control is a separate experiment.</p><p>Leg values are simulator knee angles and adhesion commands, not neural activity or confirmed ground contact.</p><p id="source-links">Framework: <a href="https://neuromechfly.org/" target="_blank" rel="noreferrer">FlyGym / NeuroMechFly</a>.</p><p id="runtime-details" class="runtime-details" hidden></p></div></details>
     </main>
     <script src="./app.js"></script>
   </body>
