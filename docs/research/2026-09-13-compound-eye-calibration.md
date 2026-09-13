@@ -117,6 +117,33 @@ or an audited export of it; it must not substitute nearest-coordinate pairing.
 
 ## A calibration adapter that can be implemented and audited
 
+### Acquired geometry, independently inspected
+
+The [numerical export and manifest](../../outputs/eye-reference-inspection/20260913T0843241730699Z/manifest.json)
+now preserve the stored arrays from both RData workspaces without executing
+the R analysis code. The isolated reader was `rdata 1.0.0`; it did not change
+the neural or body runtime dependencies. The export contains 76 numeric/label
+arrays, loadable without pickle, with source hashes and object/shape records.
+
+The source specimen has 1,709 facets: 857 left and 852 right. Its supplied
+`i_match` is a complete 1-based cone-to-lens permutation. Reconstructing the
+stored raw directions as `unit(lens[i_match] - cone)` agrees to a maximum
+absolute error of `2.22e-16`. The eye masks agree through that correspondence;
+the raw, rotated and smoothed directions have unit norms to floating-point
+precision. Source lens/cone positions retain micrometre units under the
+source's transforms. These are derived optical directions for that specimen,
+not a head registration for the current physical fly.
+
+The separate eyemap contains 778 unique correspondences between right-eye lens
+row positions and source Mi1 row positions, out of 852 right-eye candidates.
+Its 39 auxiliary regression points are explicitly not measured facets. These
+row positions are not MaleCNS root IDs. The remaining work is correspondence,
+frame registration, acceptance and temporal response; the current live retinal
+projection has not been replaced by this export. Repository-derived data terms
+remain distinct from the CC BY raw-volume release described above.
+
+### Proposed interface
+
 Use a versioned **eye-boundary adapter** between a physical scene and existing
 R1-R6 nodes. It changes no MaleCNS edge, LIF parameter, lamina current, or
 downstream decoder. It produces a declared luminance vector plus the metadata

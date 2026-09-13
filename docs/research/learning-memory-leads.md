@@ -41,3 +41,39 @@ The body motor controller is a hand-coded CPG and contact-correction system. Its
 The immediate anchor should be the retained whole MaleCNS graph, with an explicit, versioned neural-dynamics choice and a measured resource profile. The public MaleCNS release is connectome data, not a ready-made whole-brain engine, so “whole-circuit baseline” means instantiating the retained graph with documented cell, synapse, neuromodulator, and sensory/action assumptions and reporting which pieces remain placeholders. Do not assume the graph is too costly before profiling it. A candidate compartment-specific plasticity layer can then be added to that baseline and tested against fixed-parameter and dynamic-state-only versions.
 
 Reduced MB, central-complex, or other subgraphs remain useful controls and interpretable extensions; they are not prerequisites for the whole-graph anchor. Run cue pairing, reversal, extinction, and reset/persist splits while reporting behavior, weight changes, neural-state trajectories, graph coverage, and compute separately. Keep the FlyVis visual comparator on its own declared interface. A generic active-inference package such as pymdp remains a comparator, not a biological lead, because these five have stronger fly-specific evidence.
+
+## Next conditioning candidate, after the persistence check
+
+The user clarified that sensory/mechanical constraints should shape the
+experience while the neural learner acquires useful relationships and choices.
+The learning rule and its biological justification still need to be supplied;
+the current fixed weights cannot learn simply because the environment is richer.
+
+[Hige et al. (2015)](https://pubmed.ncbi.nlm.nih.gov/26637800/) provide a concrete
+candidate: pairing odor with activation of identified dopamine neurons reduced
+odor-evoked synaptic input to an identified mushroom-body output neuron. The
+effect depended on temporal order and was compartment-specific. Sparse odor
+representation overlap affected specificity and generalization. These are
+useful constraints for a conditioning experiment, rather than a generic update
+to every graph edge.
+
+A fresh [local anatomical inspection](../../outputs/learning-circuit-inspection/20260913T084444694667Z/candidate.json)
+identifies MaleCNS MBON11 source IDs 10704/11402 and PPL101 IDs 11900/11327,
+with their source side and instance labels. It retains exact candidate KC
+afferent edge indices and source hashes. The MBON11 cells have 2,048 and 2,136
+candidate KC afferent edges respectively in this graph. Names and adjacency
+alone do not establish compartment-resolved eligibility, physiological
+equivalence to the paper, or appropriate stimulation strength.
+
+Next establish the candidate circuit's response under explicitly synthetic
+cue and teaching inputs, then define a compartment-justified plasticity rule.
+Predeclare forward, backward/unpaired, frozen-plasticity and independent-cue
+controls, followed by retention and changed-cue tests. Count any supplied
+stimulation, readout or action mapping as part of the apparatus. A component
+conditioning result can proceed while optics is calibrated, but must not be
+reported as learned autonomous navigation.
+
+The current [neural checkpoint](../findings/2026-09-13-neural-persistence.md)
+restores dynamic state exactly and treats weights as fixed model identity.
+Persisting learned parameters therefore needs its own format and validation,
+with both the original anatomical weights and experienced changes retained.
