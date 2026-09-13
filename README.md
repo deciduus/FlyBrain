@@ -2,7 +2,47 @@
 
 A personal playground for exploring a simulated fly, its environment, and eventually an agent that can experiment alongside you.
 
-Status: concept and stack exploration. No simulator has been installed or run in this project yet.
+Status: the first local body-and-controller baseline is implemented. FlyGym 2.1.0 and MuJoCo 3.9.0 run in an isolated project environment; the browser displays frames from the actual physics simulation. A whole-brain connectome and online learning are not loaded yet.
+
+## Start the local playground
+
+From this directory in PowerShell:
+
+```powershell
+.\scripts\start.ps1
+```
+
+Then open [Ergod Fly on this machine](http://127.0.0.1:8765). The terminal owns the local service; press Ctrl+C to stop it. The service listens on loopback only.
+
+The local environment is already installed on the development machine. For a fresh setup, use Python 3.12-3.14:
+
+```powershell
+.\scripts\setup_runtime.ps1 -PythonExecutable 'C:\path\to\python.exe'
+```
+
+Dependencies and model caches live under `.runtime`. Initial model setup may download meshes. Direct dependencies are pinned in `requirements-runtime.txt`; this is not a complete transitive dependency lock.
+
+## Try it
+
+1. Select **Walk straight**, **Curve left**, or **Curve right**. Selecting a cue also starts the simulation.
+2. Select **Rest** to stop driving the locomotion controller while physics continues, or **Pause simulation** to freeze simulation time.
+3. Select **Reset trial** to return to the same starting state, paused and resting, with controller seed 0.
+
+The measured distance is horizontal displacement from the starting point, not path length. Equal forward drive can still drift sideways. The initial baseline runs in slow motion; the displayed simulation-speed factor reports measured progress rather than assuming real-time playback.
+
+Trials automatically pause at the configured time limit to bound unattended work. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly.
+
+## What has been measured
+
+Forward, left, right, and idle cues produced finite physical movement. Repeated 0.5-second forward trials returned identical endpoints after reset. The initial loop ran at approximately 0.054-0.059 times real time; a separate short profile put most of its cost in the controller implementation and recorded roughly 290 MB process resident memory. These are small local measurements, not deployment capacity or VRAM measurements.
+
+See [runtime evidence](docs/runtime-evidence.md), [experiment design](docs/first-experiment.md), and [component provenance](docs/provenance.md). To reproduce the movement probe:
+
+```powershell
+.\.runtime\flygym\Scripts\python.exe .\scripts\runtime_probe\smoke_flygym.py
+```
+
+The probe writes its real rendered image and raw measurements under `outputs/probe`.
 
 ## Direction agreed on September 12, 2026
 
@@ -12,25 +52,25 @@ A possible later home is an optional, gamified experience accessible through bot
 
 Activity and dashboard could provide access to the same experience and saved state, with controls appropriate to each surface. This is a future integration direction, not a change to the Ergod application or an implementation commitment.
 
-## Proposed first experience
+## Exploration direction
 
-One fly in a small browser-visible environment. Place food, adjust an environmental stimulus, observe the response, and reset a trial. Show enough information to understand what the fly is responding to.
+The first scene exposes locomotion cues and repeatable trials. Food placement, sensory stimuli, an agent interface, and connectome-controlled behavior are subsequent experiment ideas. Show enough information to understand what the fly is responding to as each capability is added.
 
 Treat connectome-based behavior as a specific feature to investigate. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
-A useful first milestone is a locally runnable scene with one repeatable interaction, an explanation of what controls its behavior, and measured resource use. That should inform the engine choice before adding persistence, agent tools, or multiplayer.
+The immediate next scientific decision is which neural pathway and input/output experiment to investigate. A measured body-and-controller baseline gives that later experiment a point of comparison.
 
-## Stack candidates, not yet selected
+## Stack and remaining candidates
 
 | Component | Candidate | Reason to investigate |
 | --- | --- | --- |
-| Environment and locomotion | [FlyGym / NeuroMechFly](https://github.com/NeLy-EPFL/flygym) | Sensory inputs, scene composition, controllers, and browser-viewer work. |
+| Environment and locomotion | [FlyGym / NeuroMechFly](https://github.com/NeLy-EPFL/flygym) | Selected for the initial local body-and-controller baseline. |
 | Body and flight tasks | [flybody](https://github.com/TuragaLab/flybody) | Detailed MuJoCo body and walking/flight training environments. |
 | Whole-connectome data | [MaleCNS](https://male-cns.janelia.org/download/) | Measured wiring with attribution licensing that is a better starting point for possible commercial use. |
 | Neural implementation reference | [DOOMFLY](https://github.com/nftechie/doomfly) | Connectome simulation, input/output adapters, and explicit experimental limitations. |
-| Browser presentation | [Three.js](https://github.com/mrdoob/three.js) | Interactive scene and optional neural-activity view. |
+| Browser presentation | Local HTML/CSS/JavaScript + native renderer frames | Implemented for the first baseline; [Three.js](https://github.com/mrdoob/three.js) remains an option for richer interaction later. |
 
-FlyGym and flybody are candidates to compare; using both is not a requirement. A whole-connectome simulation is additional integration work, not an automatic feature of either body framework. Browser rendering and server simulation are a working architecture proposal, subject to the first local experiment.
+FlyGym and flybody do not both need to be installed. A whole-connectome simulation is additional integration work, not an automatic feature of either body framework. The first viewer uses MuJoCo-rendered images from a local Python service.
 
 ## Possible next layers
 

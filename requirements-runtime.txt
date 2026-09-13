@@ -1,0 +1,6 @@
+# Current FlyGym v2 runtime selected and smoke-tested on Windows/Python 3.12.
+flygym==2.1.0
+mujoco==3.9.0
+numpy==2.5.3
+pillow==12.3.0
+psutil==7.2.2

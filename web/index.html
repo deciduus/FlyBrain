@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#e9e5d3" />
+    <title>Ergod Fly · Personal fly playground</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="station-shell">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">Field station 01</p>
+          <h1>Ergod Fly</h1>
+          <p class="lede">A personal fly playground for watching and steering one simulated animal.</p>
+        </div>
+        <div class="connection" aria-live="polite">
+          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">Connecting to the experiment…</span>
+        </div>
+      </header>
+
+      <section class="scene-card" aria-labelledby="scene-heading">
+        <div class="scene-heading">
+          <div>
+            <p class="eyebrow">Observation window</p>
+            <h2 id="scene-heading">Current simulation frame</h2>
+          </div>
+          <p id="scene-caption" class="scene-caption" aria-live="polite">Waiting for the simulator.</p>
+        </div>
+        <div id="scene-stage" class="scene-stage is-empty" aria-busy="true">
+          <img id="simulation-frame" alt="Latest rendered frame of the simulated fly experiment" hidden />
+          <div id="scene-empty" class="scene-empty">
+            <span class="specimen-mark" aria-hidden="true">✦</span>
+            <p id="scene-empty-text">The observation window will appear when the local simulator is ready.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="workbench" aria-label="Experiment controls and readings">
+        <div class="control-card">
+          <div class="section-intro">
+            <p class="eyebrow">Experiment control</p>
+            <h2>Set a locomotion cue</h2>
+            <p>Choosing a direction resumes the simulation. Rest leaves it running with an idle controller; Pause stops time explicitly.</p>
+          </div>
+          <div id="control-buttons" class="control-grid" role="group" aria-label="Locomotion cue">
+            <button type="button" data-control="forward">Walk straight</button>
+            <button type="button" data-control="left">Curve left</button>
+            <button type="button" data-control="right">Curve right</button>
+            <button type="button" data-control="idle">Rest</button>
+          </div>
+          <div class="session-actions">
+            <button id="pause-button" class="button-secondary" type="button">Pause simulation</button>
+            <button id="reset-button" class="button-quiet" type="button">Reset trial</button>
+          </div>
+          <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
+        </div>
+
+        <aside class="readings-card" aria-labelledby="readings-heading">
+          <p class="eyebrow">Live readings</p>
+          <h2 id="readings-heading">Trial notes</h2>
+          <dl class="metrics">
+            <div><dt>Sim time</dt><dd id="metric-time">—</dd></div>
+            <div><dt>From start</dt><dd id="metric-distance">—</dd></div>
+            <div><dt>Simulation speed</dt><dd id="metric-rtf">—</dd></div>
+          </dl>
+          <p class="metric-note">1× = real time</p>
+          <dl class="method-notes">
+            <div><dt>Physics</dt><dd id="physics-label">—</dd></div>
+            <div><dt>Controller</dt><dd id="controller-label">—</dd></div>
+            <div><dt>Connectome</dt><dd>Not loaded · learning off</dd></div>
+          </dl>
+        </aside>
+      </section>
+
+      <details class="about-card">
+        <summary>About this experiment</summary>
+        <div class="about-content">
+          <p>Local experiment. Procedural locomotion; no brain model is loaded yet.</p>
+          <p id="source-links">Framework: <a href="https://neuromechfly.org/" target="_blank" rel="noreferrer">FlyGym / NeuroMechFly</a>.</p>
+          <p id="runtime-details" class="runtime-details" hidden></p>
+        </div>
+      </details>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>
