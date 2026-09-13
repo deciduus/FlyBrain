@@ -106,6 +106,15 @@ def gap_junction_pairs(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.nd
     return np.concatenate(src_list), np.concatenate(dst_list), np.concatenate(coef_list)
 
 
+def slow_inhibition_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
+    """Edges from consensus-GABA cells onto class ALPN cells (the GABA-B share is measured on PNs)."""
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero((consensus == "gaba")[sources] & (classes == "ALPN")[post])
+
+
 def electrical_eln_to_pn_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from cholinergic antennal-lobe local neurons onto antennal-lobe projection neurons.
 
@@ -171,6 +180,13 @@ def run(plan_path: Path, output: Path) -> dict:
             raise ValueError("gap_coupling requires a damping block and an object of coefficients")
         graph_arrays = np.load(graph)
         gap_arrays = gap_junction_pairs(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, gap_plan)
+    slow_plan = plan.get("slow_inhibition")
+    slow_edges = np.zeros(0, dtype=np.int64)
+    if slow_plan is not None:
+        if not isinstance(slow_plan, dict) or plan.get("damping") is None:
+            raise ValueError("slow_inhibition requires a damping block and an object with fraction and tau_ms")
+        graph_arrays = np.load(graph)
+        slow_edges = slow_inhibition_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
     eln_eln_weight = plan.get("eln_to_eln_weight")
     eln_eln_edges = np.zeros(0, dtype=np.int64)
     if eln_eln_weight is not None:
@@ -257,6 +273,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "edge_rule": edge_rule, "edge_rule_replacement_weight": replacement_weight, "zeroed_edges": int(len(zero_edges)),
               "eln_to_eln_weight": eln_eln_weight, "eln_to_eln_edges": int(len(eln_eln_edges)),
               "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
+              "slow_inhibition": slow_plan, "slow_edges": int(len(slow_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
@@ -292,6 +309,8 @@ def run(plan_path: Path, output: Path) -> dict:
         damping = Damping(model, **damping_plan) if damping_plan is not None else None
         if damping is not None and gap_arrays is not None:
             damping.set_gap_junctions(*gap_arrays)
+        if damping is not None and len(slow_edges):
+            damping.set_slow_inhibition(slow_edges, float(slow_plan["fraction"]), float(slow_plan["tau_ms"]))
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)

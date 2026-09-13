@@ -44,7 +44,8 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
                          [ctypes.c_void_p] * 5 + [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
                                                   ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                                                  ctypes.c_void_p, ctypes.c_void_p])
+                                                  ctypes.c_void_p, ctypes.c_void_p,
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p])
     function.restype = None
     _library = function
     return function
@@ -77,7 +78,34 @@ class Damping:
         self.gap_post = np.zeros(0, dtype=np.int32)
         self.gap_coef = np.zeros(0, dtype=np.float32)
         self.gap_current = np.zeros(n, dtype=np.float32)
+        self.slow_flag = np.zeros(int(len(brain.weight)), dtype=np.uint8)
+        self.slow_fraction = 0.0
+        self.tau_slow_ms = 400.0
+        self.g2 = np.zeros(n, dtype=np.float32)
         self.kernel = load_kernel()
+
+    def set_slow_inhibition(self, edge_indices: np.ndarray, fraction: float, tau_ms: float) -> dict[str, float]:
+        """Route a fraction of the flagged edges' (negative) weight through a slow synaptic variable.
+
+        Declared for the GABA-B share on projection neurons (Wilson and Laurent
+        2005). Flagged edges must carry negative weight. Replaces any previous
+        declaration.
+        """
+        edges = np.asarray(edge_indices, dtype=np.int64).ravel()
+        if len(edges) == 0 or edges.min() < 0 or edges.max() >= len(self.brain.weight):
+            raise ValueError("slow inhibition edge indices must be valid and non-empty")
+        if np.any(self.brain.weight[edges] > 0):
+            raise ValueError("slow inhibition edges must carry non-positive weight")
+        if isinstance(fraction, bool) or not 0.0 < float(fraction) <= 1.0:
+            raise ValueError("fraction must lie in (0, 1]")
+        if isinstance(tau_ms, bool) or not math.isfinite(tau_ms) or tau_ms <= 0.1 or tau_ms == 20.0:
+            raise ValueError("tau_ms must be positive and differ from the 20 ms membrane time constant")
+        self.slow_flag = np.zeros(int(len(self.brain.weight)), dtype=np.uint8)
+        self.slow_flag[edges] = 1
+        self.slow_fraction = float(fraction)
+        self.tau_slow_ms = float(tau_ms)
+        self.g2 = np.zeros(int(self.brain.n), dtype=np.float32)
+        return {"slow_edges": int(len(np.unique(edges))), "fraction": self.slow_fraction, "tau_ms": self.tau_slow_ms}
 
     def set_gap_junctions(self, source: np.ndarray, target: np.ndarray, coefficient: np.ndarray) -> dict[str, int]:
         """Declare subthreshold electrical coupling: target receives c*(v_source - v_target).
@@ -108,7 +136,8 @@ class Damping:
     def parameters(self) -> dict[str, float]:
         return {"depress_factor": self.depress_factor, "tau_rec_ms": self.tau_rec_ms,
                 "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms,
-                "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post))}
+                "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post)),
+                "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -133,7 +162,8 @@ class Damping:
                     self.resource.ctypes.data, self.resource_time.ctypes.data, self.depress_factor, self.tau_rec_ms,
                     self.adapt.ctypes.data, self.adapt_b, self.tau_adapt_ms,
                     int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
-                    self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data)
+                    self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data,
+                    self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data)
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))

@@ -167,3 +167,19 @@ The Seki ratio fit at 30 Hz under-constrains this. A two-feature grid over
 (tau, b) with one isolated model cell at 65 Hz initial rate gives tau 1400 ms,
 b 0.5: 8 spikes in 150 ms and 10 Hz late. Declared as the universal
 adaptation for the next run, with the measured gap coupling and spikelets.
+
+## Slow inhibition declaration, September 13, 2026
+
+Written before the run. Wilson and Laurent 2005, J Neurosci 25:9069-9079,
+doi:10.1523/JNEUROSCI.2070-05.2005 (PubMed Central full text; Figure 2
+image inspected): in projection neurons picrotoxin blocks 46 +/- 5 percent of
+the GABA-evoked hyperpolarization (n = 14) and CGP54626 blocks the rest
+(97 +/- 2 percent of the remainder, n = 5); in local neurons picrotoxin
+blocks 98 +/- 3 percent (n = 6). Figure 2C3: the CGP-sensitive component
+peaks roughly 400 ms after the picrotoxin-sensitive one and returns to
+baseline over about one second (graphical, GABA puff, plus or minus 50
+percent). Declared: every edge from a consensus-GABA cell onto a class ALPN
+cell delivers 54 percent of its weight into a second synaptic variable with a
+400 ms time constant; local neurons and all other targets keep the 5 ms
+variable, as measured. Implemented in the damped kernel as term 4; with
+fraction 0 the kernel is unchanged (parity test).

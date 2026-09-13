@@ -9,7 +9,10 @@
 //   3. subthreshold electrical coupling: for each declared gap edge j->i with
 //      coefficient c (a measured coupling ratio), neuron i receives current
 //      c*(v_j - v_i) every tick, held over the tick. Coupled cells are evolved
-//      every tick, so the coupling also acts as an electrical load.
+//      every tick, so the coupling also acts as an electrical load;
+//   4. slow inhibitory component: edges flagged slow deliver a fraction f of
+//      their weight into a second synaptic variable g2 with time constant
+//      tau_slow instead of the 5 ms variable (GABA-B share on PNs, measured).
 // With factor == 1 and b == 0 the kernel must reproduce the pinned kernel
 // exactly; that parity is tested on the full graph.
 #include <cmath>
@@ -21,11 +24,13 @@ extern "C" void neural_advance_damped(
  int32_t* active,uint8_t* flags,int32_t* nactive,int64_t* last,
  float* resource,int64_t* resource_time,float depress_factor,float tau_rec,
  float* adapt,float adapt_b,float tau_adapt,
- int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current) {
+ int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
+ const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
- const bool adapting=adapt_b!=0.f;
- float av[1024],ag[1024],aw[1024];
- for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aw[i]=adapting?std::exp(-dt*i/tau_adapt):1.f;}
+ const bool adapting=adapt_b!=0.f,slow=slow_fraction>0.f;
+ float av[1024],ag[1024],aw[1024],as[1024];
+ for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aw[i]=adapting?std::exp(-dt*i/tau_adapt):1.f;as[i]=slow?std::exp(-dt*i/tau_slow):1.f;}
+ const float cs=slow?tau_slow/(20.f-tau_slow):0.f;
  // Adaptation kernel coefficient: tau_a/(tau_m - tau_a), same closed form as the
  // synaptic term whose coefficient is 5/(20-5) = 1/3.
  const float cw=adapting?tau_adapt/(20.f-tau_adapt):0.f;
@@ -37,6 +42,7 @@ extern "C" void neural_advance_damped(
    if(d>0){const float a=d<1024?av[d]:std::exp(-dt*d/20.f),b=d<1024?ag[d]:std::exp(-dt*d/5.f);
      float next=-52.f+(v[i]+52.f)*a+current*(1.f-a)+g[i]*(a-b)/3.f;
      if(adapting){const float w=d<1024?aw[d]:std::exp(-dt*d/tau_adapt);next-=adapt[i]*cw*(a-w);adapt[i]*=w;}
+     if(slow){const float s2=d<1024?as[d]:std::exp(-dt*d/tau_slow);next+=g2[i]*cs*(a-s2);g2[i]*=s2;}
      v[i]=next;g[i]*=b;}
    last[i]=now;
  };
@@ -67,6 +73,7 @@ extern "C" void neural_advance_damped(
      // The excitation bound is unchanged for uncoupled cells: depression only
      // lowers delivered weight and adaptation only lowers voltage. Coupled
      // cells never sleep; their current changes every tick.
+     // g2 is inhibitory only (negative), so it never raises the excitation bound.
      const bool can_fire=v[i]>-45.f || drive[i]>7.f || drive[i]+g[i]>7.f || gap_current[i]!=0.f;
      if(can_fire)active[kept++]=i;else flags[i]=0;
    }
@@ -76,13 +83,16 @@ extern "C" void neural_advance_damped(
      const float x=recovered(i,*clock);
      for(int64_t e=ptr[i];e<ptr[i+1];e++){
        const int j=post[e];evolve(j,*clock,drive[j]+gap_current[j]);
-       if(refractory[j]==0){g[j]+=weight[e]*x;awaken(j);}
+       if(refractory[j]==0){
+         if(slow && slow_flag[e]){g[j]+=weight[e]*x*(1.f-slow_fraction);g2[j]+=weight[e]*x*slow_fraction;}
+         else g[j]+=weight[e]*x;
+         awaken(j);}
      }
      resource[i]=x*depress_factor;
    }
    queue_count[slot]=0;
    for(int q=0;q<queue_count[future];q++){
-     const int i=queue[future*n+q];v[i]=-52.f;g[i]=0.f;refractory[i]=rfc;
+     const int i=queue[future*n+q];v[i]=-52.f;g[i]=0.f;if(slow)g2[i]=0.f;refractory[i]=rfc;
      if(adapting)adapt[i]+=adapt_b;
    }
  }
