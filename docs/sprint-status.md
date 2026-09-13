@@ -20,6 +20,10 @@ priority 1 is now done; see below. None of the three levels of the
   matched pending events, subsequent spikes and every final mutable-state hash.
   This preserves neural computation; it is separate from learned memory and
   does not yet restore the complete body/controller/world.
+  The [organism persistence finding](findings/2026-09-13-organism-persistence.md)
+  extends the exact fresh-process continuation to damping, plasticity, decoder,
+  gait controller and MuJoCo body in one hash-bound file; the full-graph brain
+  and the body are still checkpointed from separate runtime processes.
 - The [eye geometry inspection](research/2026-09-13-compound-eye-calibration.md)
   extracted measured facet/ray data for comparison. Registration to this head,
   transduction and reuse terms still need resolution before a runtime replacement.
@@ -94,7 +98,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 | 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. Stage 2 adaptation (Seki 2010) done: odor code in range, cluster still sustains. eLN-to-PN coupling read from Yaksi 2010 Fig. 4C and tested; the closed eLN-to-eLN loop is the last self-sustaining structure. **Next, needs a source before running:** (a) Huang et al. 2010 (Neuron 67:1021) for the eLN-to-eLN mechanism and amplitude, or (b) refit adaptation to Seki 2010 Fig. 2 initial-versus-steady-state frequency curves. Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
-| 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |
+| 4 | Extend coherent individual persistence. **Partly done:** the [organism persistence finding](findings/2026-09-13-organism-persistence.md) records one hash-bound file restoring brain, damping, plasticity, decoder, controller and body exactly in fresh processes. | Still needed: the full-graph brain and the body in one file (they run in separate runtime processes today) and save/resume in the live services; no learned-memory claim. |
 | 5 | Extend the anatomical feedback loop | Antennal mounting and sensory transduction; body afferent interfaces; wing hinges, forces, air interaction and feedback tested by interventions. Articulation and attractive geometry alone are insufficient. |
 | 6 | Improve visual presentation alongside validated mechanism changes | Blender surface/shape work and short demonstrations tied to an actual measured capability. |
 | Later | Explore robotics, tools, Ergod and bounded scientific tasks | First establish learning and transfer under explicit interface and training budgets. Keep external-model assistance visible. |
