@@ -1,0 +1,195 @@
+"""Drive the retained graph through its own olfactory door, one ORN type at a time.
+
+Diagnosis follow-up to the cue-ignition finding. Run in .runtime/brain/venv.
+No learning rule, body or observer participates. Every run is new and retained.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import UTC, datetime
+import gc
+import json
+from pathlib import Path
+import sys
+import time
+import uuid
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
+from flybrain.conditioning import step_with_current
+from scripts.probe_cue_ignition import windows
+
+
+def isolated_rate_hz(current: float) -> float:
+    """Firing rate of one isolated model cell under constant current (>7)."""
+    if current <= 7.0:
+        return 0.0
+    return 1000.0 / (2.2 + 20.0 * np.log(current / (current - 7.0)))
+
+
+def schedule(plan: dict, stimulated: bool) -> np.ndarray:
+    dt = plan["step_ms"]
+    spans = [plan["prestimulus_ms"], plan["stimulus_ms"], plan["poststimulus_ms"], plan["late_window_ms"]]
+    if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 or t % dt for t in spans):
+        raise ValueError("All event boundaries must be nonnegative grid-aligned integers")
+    pre, stim, post = (plan[k] // dt for k in ("prestimulus_ms", "stimulus_ms", "poststimulus_ms"))
+    codes = np.zeros(pre + stim + post, dtype=np.int8)
+    if stimulated:
+        codes[pre:pre + stim] = 1
+    return codes
+
+
+def load_types(root: Path, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    import pyarrow.feather as feather
+    frame = feather.read_table(root / ".runtime/brain/data/annotations.feather").to_pandas()
+    frame = frame.set_index("bodyId").reindex(ids)
+    types = frame["type"].fillna("").astype(str).to_numpy()
+    sides = frame["somaSide"].fillna("").astype(str).to_numpy()
+    return types, sides
+
+
+def run(plan_path: Path, output: Path) -> dict:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if plan["schema"] != "flybrain.olfactory_route_probe.v1":
+        raise ValueError("Unsupported plan")
+    win = windows(plan)
+    dt = plan["step_ms"]
+    output.mkdir(parents=True, exist_ok=False)
+    write_json(output / "protocol.json", plan)
+    source = ROOT / ".runtime/brain/source"
+    graph = source / "outputs/doom/malecns_v1/graph.npz"
+    dll = source / "outputs/doom/libneural.dll"
+    annotations = ROOT / ".runtime/brain/data/annotations.feather"
+    provenance_paths = [Path(__file__).resolve(), ROOT / "scripts/probe_cue_ignition.py",
+                        ROOT / "flybrain/conditioning.py", plan_path, graph, dll, annotations,
+                        source / "doom/native.py", source / "doom/engine.py", source / "doom/kernel.cpp"]
+    provenance = {str(path.relative_to(ROOT)): file_sha256(path) for path in provenance_paths}
+    write_json(output / "provenance.json", provenance)
+    NativeBrain = import_native_brain(source, dll)
+    brain = NativeBrain(graph)
+    ids = np.asarray(brain.ids)
+    n = int(brain.n)
+    superclass = np.asarray(brain.superclass).astype(str)
+    del brain
+    gc.collect()
+    types, sides = load_types(ROOT, ids)
+    orn_types = sorted(t for t in np.unique(types) if t.startswith(plan["orn_prefix"]))
+    if not orn_types:
+        raise ValueError("No ORN types in the retained graph")
+    stride = int(plan.get("orn_type_stride", 1))
+    if stride < 1:
+        raise ValueError("orn_type_stride must be positive")
+    orn_types = orn_types[::stride]
+    scales = [float(x) for x in plan.get("weight_scales", [1.0])]
+    if any(not (0.0 < x <= 1.0) for x in scales) or len(set(scales)) != len(scales):
+        raise ValueError("weight_scales must be unique values in (0, 1]")
+    kc = np.flatnonzero(np.char.startswith(types.astype(str), plan["kc_prefix"]))
+    readouts = {}
+    for name in plan["readout_types"]:
+        for index in np.flatnonzero(types == name):
+            readouts[f"{name}_{sides[index] or 'unknown'}"] = int(index)
+    if len(readouts) != 2 * len(plan["readout_types"]):
+        raise ValueError("Expected one left and one right cell per readout type")
+    selected = np.concatenate((kc, np.asarray(list(readouts.values()), dtype=np.int64))).astype(np.int64)
+    readout_cols = {name: len(kc) + i for i, name in enumerate(readouts)}
+    conditions = [{"name": "silence", "orn_type": None, "scale": 1.0}]
+    for scale in scales:
+        tag = "" if scale == 1.0 else f"@w{scale:g}"
+        conditions += [{"name": t + tag, "orn_type": t, "scale": scale} for t in orn_types]
+    current = float(plan["stimulus_current"])
+    result = {"schema": "flybrain.olfactory_route_result.v1", "status": "running", "boundary": plan["boundary"],
+              "selection_rule": plan["selection_rule"], "stimulus_current": current,
+              "isolated_cell_rate_hz": float(isolated_rate_hz(current)),
+              "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
+              "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
+              "orn_types": orn_types, "conditions": {}, "provenance": provenance}
+    write_json(output / "run.json", result)
+    started = time.perf_counter()
+    for arm in conditions:
+        name = arm["name"]
+        stimulated = arm["orn_type"] is not None
+        cells = np.flatnonzero(types == arm["orn_type"]) if stimulated else np.zeros(0, dtype=np.int64)
+        currents = np.zeros((2, n), dtype=np.float32)
+        currents[1, cells] = current
+        codes = schedule(plan, stimulated)
+        model = NativeBrain(graph)
+        if arm["scale"] != 1.0:
+            # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
+            model.weight *= np.float32(arm["scale"])
+        rows = len(codes)
+        counts = np.zeros((rows, len(selected)), dtype=np.int32)
+        totals = np.zeros(rows, dtype=np.int64)
+        window_totals = {k: np.zeros(n, dtype=np.int64) for k in win}
+        hashes = []
+        wall = 0.0
+        for row, code in enumerate(codes):
+            observed, elapsed = step_with_current(model, currents[int(code)], dt)
+            wall += elapsed
+            counts[row] = observed[selected]
+            totals[row] = observed.sum(dtype=np.int64)
+            hashes.append(array_sha256(observed))
+            for key, (lo, hi) in win.items():
+                if lo <= row < hi:
+                    window_totals[key] += observed
+        path = output / f"{name}.npz"
+        np.savez_compressed(path, input_codes=codes, selected_indices=selected, selected_counts=counts,
+                            total_counts=totals, full_count_sha256=np.asarray(hashes), stimulated_cells=cells,
+                            **{f"full_totals_{k}": v for k, v in window_totals.items()})
+        summary = {"orn_type": arm["orn_type"], "weight_scale": float(arm["scale"]), "stimulated_cells": int(len(cells)),
+                   "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path), "native_wall_seconds": wall,
+                   "windows": {}}
+        for key, (lo, hi) in win.items():
+            c = counts[lo:hi]
+            kc_counts = c[:, :len(kc)].sum(0)
+            summary["windows"][key] = {
+                "duration_ms": (hi - lo) * dt, "graph_spikes": int(totals[lo:hi].sum()),
+                "graph_spikes_per_bin": float(totals[lo:hi].mean()),
+                "active_neurons": int((window_totals[key] > 0).sum()),
+                "stimulated_orn_spikes": int(window_totals[key][cells].sum()) if len(cells) else 0,
+                "kc_responders": int((kc_counts > 0).sum()),
+                "kc_responder_fraction": float((kc_counts > 0).mean()),
+                "kc_spikes": int(kc_counts.sum()),
+                "readout_spikes": {r: int(c[:, col].sum()) for r, col in readout_cols.items()}}
+        late = window_totals["post_late"]
+        active_late = np.flatnonzero(late)
+        classes, per_class = np.unique(superclass[active_late], return_counts=True)
+        summary["sustained"] = bool(late.sum() > 0)
+        summary["post_late_active_by_superclass"] = {str(k): int(v) for k, v in zip(classes, per_class)}
+        result["conditions"][name] = summary
+        write_json(output / "run.json", result)
+        stim = summary["windows"]["stimulus"]
+        print(json.dumps({"condition": name, "orn_cells": summary["stimulated_cells"], "w": arm["scale"], "sustained": summary["sustained"],
+                          "stim_active": stim["active_neurons"], "kc_frac": round(stim["kc_responder_fraction"], 4),
+                          "readouts": stim["readout_spikes"], "wall": round(wall, 1)}), flush=True)
+        del model
+        gc.collect()
+    result["checks"] = {"sources_unchanged": all(file_sha256(ROOT / p) == c for p, c in provenance.items())}
+    result.update(status="complete" if all(result["checks"].values()) else "technical_failure",
+                  wall_seconds=time.perf_counter() - started)
+    write_json(output / "run.json", result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, default=ROOT / "benchmarks/olfactory-route.json")
+    args = parser.parse_args()
+    output = ROOT / "outputs/olfactory-route" / (datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8])
+    print(json.dumps({"output": str(output)}), flush=True)
+    try:
+        result = run(args.plan.resolve(), output)
+    except Exception as error:
+        if output.is_dir():
+            write_json(output / "failure.json", {"error": repr(error)})
+        raise
+    print(json.dumps({"output": str(output), "status": result["status"]}), flush=True)
+    return 0 if result["status"] == "complete" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

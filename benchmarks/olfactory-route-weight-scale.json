@@ -1,0 +1,23 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "At which uniform scaling of the source model's single free synaptic-weight parameter does olfactory input through the fly's own door stop igniting the retained graph, and what Kenyon cell response fraction results?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types), both sides together; weight scales 0.7, 0.5, 0.35, 0.25 and 0.15 applied uniformly to every retained edge. Scale 1.0 is the completed all-type run. Nothing else in the model changes.",
+  "source_basis": "Shiu et al. 2024 (doi:10.1038/s41586-024-07763-9): w = 0.275 mV per synapse is the model's only free parameter; the authors tested +/-30 percent. Published KC odor-response sparseness is about 5-10 percent of cells (Honegger 2011; Lin 2014). This run is calibration data for that free parameter; it is not a conditioning evaluation.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [0.7, 0.5, 0.35, 0.25, 0.15],
+  "readout_types": ["APL", "MBON11", "PPL101"],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "0.7 (the source's tested lower bound) is predicted to still ignite, since 16 driven KCs ignited at 1.0",
+    "some scale below 0.7 stops ignition; where, and whether a sparse nonzero KC response exists between silence and ignition, is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain per condition; no learning, body, encoder, action or reward. Uniform weight scaling is a declared change to the proxy's one free parameter and is evaluated only on olfactory-response regime and sparseness. It is not a fit to any conditioning outcome."
+}

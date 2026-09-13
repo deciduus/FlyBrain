@@ -1,0 +1,22 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "When input enters through the fly's own olfactory door (all retained ORNs of one glomerulus type), does the retained graph settle or ignite, what fraction of Kenyon cells respond, and do APL, MBON11 and PPL101 respond?",
+  "selection_rule": "Every ORN type present in the retained graph, in sorted name order, both sides together. No type is chosen or excluded by hand.",
+  "source_basis": "Shiu et al. 2024 (doi:10.1038/s41586-024-07763-9) drove sensory neurons with Poisson input at 10-200 Hz for 1 s. This probe uses a constant current whose isolated-cell LIF rate lies in that range: 1000/(2.2 + 20 ln(I/(I-7))) Hz, so 10 -> 38 Hz, 15 -> 68 Hz, 30 -> 133 Hz. Published KC odor-response sparseness is about 5-10 percent of cells (Honegger 2011; Lin 2014).",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "readout_types": ["APL", "MBON11", "PPL101"],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "the fraction of ORN types that ignite is unknown and is the measurement",
+    "if a type settles, KC responders are counted against the published 5-10 percent range"
+  ],
+  "boundary": "Fresh NativeBrain per condition; no learning, body, encoder, action or reward. Constant current replaces Poisson input. Sides are pooled because ORNs project bilaterally. This is a regime and sparseness measurement of the retained proxy, not a claim about the animal."
+}
