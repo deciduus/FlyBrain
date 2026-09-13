@@ -1,6 +1,6 @@
 # Branch 1: causal tests and a predictive body controller
 
-September 12, 2026. Branch 1 is active; the [three-branch map](research-branches.md) records the other directions. This note specifies the next research sequence. The existing viewer still runs a fixed FlyGym locomotion controller. No connectome, active-inference controller, or learning rule is loaded.
+September 12, 2026 protocol, retained as a supporting body benchmark. The September 13 [brain-first shortlist](research/brain-first-shortlist.md) now defines the immediate research sequence: a whole retained-MaleCNS neural baseline. The [three-branch map](research-branches.md) records the wider directions. The existing viewer still runs a fixed FlyGym locomotion controller. No connectome, active-inference controller, or learning rule is loaded.
 
 ## The question
 

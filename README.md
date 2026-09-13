@@ -1,8 +1,10 @@
 # Ergod Fly
 
-A personal playground for exploring a simulated fly, its environment, and eventually an agent that can experiment alongside you.
+A personal research playground for biomimetic AI anchored in measured fly-brain connectivity, exploring both natural capabilities and what can transfer to unfamiliar environments.
 
 Status: the first local body-and-controller baseline is implemented. FlyGym 2.1.0 and MuJoCo 3.9.0 run in an isolated project environment; the browser displays frames from the actual physics simulation. A whole-brain connectome and online learning are not loaded yet.
+
+**Current priority, September 13:** reproduce an inspectable whole-MaleCNS neural baseline, then test biologically supported sensing, dynamics, plasticity, and memory. The body viewer is supporting equipment. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category and specifies the next bounded experiment. Additional walking features and a reduced-circuit curriculum are not prerequisites for starting the brain.
 
 ## Start the local playground
 
@@ -60,17 +62,17 @@ Activity and dashboard could provide access to the same experience and saved sta
 
 ## Exploration direction
 
-The first scene exposes locomotion cues and repeatable trials. Food placement, sensory stimuli, an agent interface, and connectome-controlled behavior are subsequent experiment ideas. Show enough information to understand what the fly is responding to as each capability is added.
+The first scene exposes locomotion cues and repeatable trials. The next research milestone is a measured-connectome neural runtime with observable input, activity, and readout. Food placement and an agent interface remain optional environment experiments. Show enough information to understand what the model is responding to as each capability is added.
 
-Treat connectome-based behavior as a specific feature to investigate. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
+Keep the measured connectome central to model selection. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
 The [research branch map](docs/research-branches.md) establishes three directions:
 
-1. **Grounded biomimetic controller: active.** Investigate neural dynamics, proprioception, bodily feedback, and learning. Causal reasoning and free-energy/active-inference models are research candidates. Begin by measuring the existing corrective mechanism under controlled interventions.
+1. **Grounded biomimetic controller: active.** Begin with the retained MaleCNS wiring and explicit neural dynamics; investigate sensing, bodily feedback, learning, and memory around it. Natural-reference tests anchor later capability exploration. Causal reasoning and free-energy/active-inference models remain testable research candidates.
 2. **Transfer to software tools: documented for later.** Test whether a resulting controller can acquire or retain competence through a bounded agent harness, including possible Ergod integration.
 3. **Alien scientist / space chemist: exploratory.** Keep an imaginative research direction spanning astrobiology, biochemistry, materials, propulsion, and novel engineering, with explicit hypotheses and checkable calculations or experiments.
 
-The active [controller research protocol](docs/controller-research.md) separates our causal tests from causal reasoning by the controller, and specifies what an executable active-inference model would need. The current gait remains supporting machinery; no brain model or Ergod adapter is implemented.
+The earlier [controller research protocol](docs/controller-research.md) remains a supporting benchmark and separates our causal tests from causal reasoning by the controller. Its walking tests do not gate brain work. The current gait remains supporting machinery; no brain model or Ergod adapter is implemented.
 
 Wings are part of the natural-capability direction. They are fixed geometry in the current walking model. The [wing-control roadmap](docs/wing-control-roadmap.md) identifies FlyBody as a candidate flight reference and separates wing mechanics, air forces, sensory feedback, and learned control. Its first proposed test measures wing/force response before attempting stabilization; flight is not implemented here yet.
 

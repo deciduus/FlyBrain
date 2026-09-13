@@ -1,6 +1,6 @@
 # Research branches: one active foundation, two documented horizons
 
-Planning note, September 12, 2026. These are research directions for a shared
+Planning note, updated September 13, 2026. These are research directions for a shared
 program of experiments. They are not Git branches, new tasks, product promises,
 or evidence that a capability already exists.
 
@@ -24,6 +24,15 @@ from branch 1 earns reuse only when its mechanism and evidence travel with it.
 ## 1. Grounded biomimetic neural/body controller
 
 **Status: active.** This is the current research priority.
+
+The priority is now explicit: build biomimetic AI around measured MaleCNS
+connectivity and explore its capability frontier. First reproduce a whole
+retained-graph neural runtime with declared dynamics and graph coverage.
+Natural fly responses provide validation targets; they do not cap the later
+tasks we may investigate. The [brain-first shortlist](research/brain-first-shortlist.md)
+is the current selection and experiment plan. Reduced circuits remain useful
+comparators or targeted interventions, not a required replacement for this
+whole-connectome starting point.
 
 The aim is to make a defined biological hypothesis operate inside an embodied
 loop, then determine what the loop explains. The question is not whether a fly
@@ -86,9 +95,10 @@ model, belief/state variables, action mapping, update rule, and discriminating
 prediction are specified. Evidence should be able to favor or reject that model
 against a simpler controller and other declared alternatives.
 
-The active [controller protocol](controller-research.md) begins with a headless
-push/corrective-output experiment. The theory and model-selection work follows
-that measurement check; no active-inference controller is implemented yet.
+The earlier [controller protocol](controller-research.md) provides a headless
+push/corrective-output benchmark for the existing body adapter. Brain-engine
+selection and neural measurements proceed independently of further body work;
+no active-inference controller is implemented yet.
 
 ### Exit criteria for a reusable result
 
@@ -169,7 +179,7 @@ competence, changed parameters, comparison conditions, outcome measure, and
 exit condition. Preserve negative results and failed predictions; they narrow
 the next model more usefully than an attractive demonstration alone.
 
-Branch 1 is active because its body/controller loop gives the program an
-empirical anchor. Branches 2 and 3 can remain lively design spaces without
+Branch 1 is active because measured fly connectivity and physiological
+reference tests give the program an empirical anchor. Branches 2 and 3 remain design spaces without
 pulling attention away from that anchor. Their turn comes when a bounded,
 evidence-bearing component is ready to be reused or challenged elsewhere.
