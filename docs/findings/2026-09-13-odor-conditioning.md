@@ -14,7 +14,9 @@ fresh brain, damping and transduction state for every arm and every test.
 
 Run: [20260913T202445288435Z-3405a327](../../outputs/conditioning-probe-v2/20260913T202445288435Z-3405a327/run.json),
 status complete; frozen and weight-reset tests reproduce the baseline files
-byte for byte. All technical checks passed.
+byte for byte. All technical checks passed. An independent second run
+([20260913T202908Z](../../outputs/conditioning-probe-v2/), started separately)
+reproduced every number in the table exactly; the experiment is deterministic.
 
 | Arm | Edges changed | Edges below 0.9 | Teacher spikes in 3 trials (inside pulses) | MBON11 L test A / B (baseline 26 / 33) |
 | --- | ---: | ---: | ---: | --- |
