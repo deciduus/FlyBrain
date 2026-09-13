@@ -126,3 +126,32 @@ quantized by the small spike counts, so fits are coarse.
 Both run with the eLN rule, no depression, source weight and signs. Nothing
 else changes. Targets and their exclusion of any conditioning outcome are
 unchanged.
+
+## Measured coupling declaration, September 13, 2026
+
+Written before the evaluation run. Sources, each verified by DOI and read
+in full text or inspected as a figure:
+
+- Yaksi and Wilson 2010, Neuron 67:1034-1047, doi:10.1016/j.neuron.2010.08.041
+  (PubMed Central full text and Figure 4 image). eLN-to-PN coupling ratio
+  about 0.012 for depolarization, 0.003 for hyperpolarization, abolished in
+  shakB2; PN-to-eLN about 0.033 and mostly cadmium-sensitive. Graphical
+  estimates from the bar chart, no source data table.
+- Huang, Zhang, Qiao, Hu and Wang 2010, Neuron 67:1021-1033,
+  doi:10.1016/j.neuron.2010.08.025 (user-supplied publisher PDF; identity
+  checked on page 1; Figure 4 extracted and inspected). eLN-to-eLN: response to
+  a 100 ms step with several spikes 1.4 to 2.6 mV in ten pairs, both
+  directions (Fig. 4B); coupling ratio about 0.025 hyperpolarizing and 0.027
+  depolarizing (Fig. 4D); spike-triggered average of a single presynaptic
+  spike about 0.5 to 1.2 mV, beginning before the spike (Fig. 4F). Text:
+  eLN-to-PN 100 ms response about 0.9 mV, PN-to-eLN about 0.6 mV; eLN-to-PN
+  largely gap-junctional, PN-to-eLN predominantly cholinergic.
+
+Proxy equivalents (peak 0.157 mV per unit of weight): eLN-to-PN 0.6 mV per
+spike is 3.8 units; eLN-to-eLN 0.8 mV per spike (midpoint of the graphical
+range) is 5.1 units, against the source graph's mean 10.25 units (1.6 mV).
+Both are applied per edge by the same class rule (ALLN with consensus
+acetylcholine; ALPN targets for the first, ALLN-acetylcholine targets for
+the second). Source signs, Seki-fitted adaptation (b 0.230, 500 ms), no
+depression. Control: eLN-to-eLN zero. Graphical estimates carry about
+plus or minus 50 percent; this is recorded, not tuned.
