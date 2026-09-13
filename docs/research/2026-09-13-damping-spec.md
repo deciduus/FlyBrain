@@ -210,3 +210,19 @@ floor 15 mV under rest in real units (about -75 mV, the chloride reversal
 range), scaled by the proxy's 7-of-20 threshold distance to 5.25 under its
 -52 rest, i.e. -57.25. With the floor unset the kernel is unchanged (parity
 test). A conductance-based inhibition is the full treatment and remains open.
+
+## Antennal-lobe inhibition structure, September 13, 2026
+
+Written before the run; measurements in
+docs/research/2026-09-13-presynaptic-inhibition.md. (1) Postsynaptic slow
+conductance capped at G_max 0.44 relative to leak, the value whose resting
+effect equals the measured 4 to 5 mV depolarization when both GABA receptors
+are blocked (Nagel 2015, graphical; 1.6 model units at the 7-of-20 scale).
+(2) Presynaptic divisive factor on every ORN outgoing edge,
+f = 0.25 + 0.75/(1 + (L/7.2 Hz)^1.5), L the antennal-lobe local neuron
+population rate per cell through a 25 ms rise and 1.5 s decay (Olsen and
+Wilson 2008 time course; Nagel 2015 rise; Olsen 2010 exponent). 7.2 Hz is
+set so that the measured odor-evoked LN population peak of about 25 Hz
+yields the measured 30 to 40 percent transmission. Per-glomerulus
+saturation (Root 2008) is not yet modeled. With the factor absent the kernel
+is unchanged (parity test).

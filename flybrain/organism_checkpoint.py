@@ -61,7 +61,9 @@ _DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": n
 # Gap-junction declaration arrays have variable length (one entry per coupled cell or pair).
 _DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32, "slow_flag": np.uint8}
 _DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges",
-                       "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell", "v_floor", "slow_conductance"}
+                       "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell", "v_floor", "slow_conductance",
+                       "slow_conductance_max", "presyn", "presyn_l_half_hz", "presyn_f_min", "presyn_tau_rise_ms",
+                       "presyn_tau_decay_ms"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -155,6 +157,9 @@ def _capture_damping(damping: Any, brain: Any, kernel_binary: str | os.PathLike[
         if value.dtype != dtype or value.ndim != 1:
             raise ValueError(f"damping.{name} has an unexpected dtype or shape")
         arrays[f"damping.{name}"] = np.ascontiguousarray(value).copy()
+    arrays["damping.ln_trace"] = np.ascontiguousarray(damping.ln_trace, dtype=np.float32).copy()
+    arrays["damping.presyn_edge"] = (np.zeros(0, dtype=np.uint8) if damping.presyn_edge is None else damping.presyn_edge.copy())
+    arrays["damping.ln_cell"] = (np.zeros(0, dtype=np.uint8) if damping.ln_cell is None else damping.ln_cell.copy())
     per_cell = damping.adapt_b_cell
     arrays["damping.adapt_b_cell"] = (np.zeros(int(brain.n), dtype=np.float32) if per_cell is None
                                       else np.ascontiguousarray(per_cell, dtype=np.float32).copy())
@@ -172,11 +177,14 @@ def _validate_damping_arrays(arrays: dict[str, np.ndarray], metadata: dict[str, 
     if not isinstance(parameters, dict) or set(parameters) != _DAMPING_PARAMETERS:
         raise ValueError("damping parameters are incomplete")
     for name, value in parameters.items():
-        if name == "adapt_per_cell":
+        if name in ("adapt_per_cell", "presyn"):
             if not isinstance(value, bool):
-                raise ValueError("damping parameter adapt_per_cell must be boolean")
+                raise ValueError(f"damping parameter {name} must be boolean")
             continue
         _finite_scalar(value, f"damping parameter {name}")
+    for name in ("damping.ln_trace", "damping.presyn_edge", "damping.ln_cell"):
+        if arrays.get(name) is None or arrays[name].ndim != 1:
+            raise ValueError(f"damping array {name} is missing or malformed")
     per_cell = arrays.get("damping.adapt_b_cell")
     if per_cell is None or per_cell.dtype != np.float32 or per_cell.shape != (n,) or not np.isfinite(per_cell).all() or np.any(per_cell < 0):
         raise ValueError("damping per-cell adaptation array is missing or malformed")
@@ -745,6 +753,15 @@ def load_organism_checkpoint(
                 damping.adapt_b_cell = np.ascontiguousarray(arrays["damping.adapt_b_cell"]).copy()
             damping.v_floor = float(sections["damping"]["parameters"]["v_floor"])
             damping.slow_conductance = float(sections["damping"]["parameters"]["slow_conductance"])
+            damping.slow_conductance_max = float(sections["damping"]["parameters"]["slow_conductance_max"])
+            damping.ln_trace = np.ascontiguousarray(arrays["damping.ln_trace"]).copy()
+            if sections["damping"]["parameters"]["presyn"]:
+                damping.presyn_edge = np.ascontiguousarray(arrays["damping.presyn_edge"]).copy()
+                damping.ln_cell = np.ascontiguousarray(arrays["damping.ln_cell"]).copy()
+                pr = sections["damping"]["parameters"]
+                damping.presyn = {"tau_rise_ms": float(pr["presyn_tau_rise_ms"]), "tau_decay_ms": float(pr["presyn_tau_decay_ms"]),
+                                  "f_min": float(pr["presyn_f_min"]), "l_half_hz": float(pr["presyn_l_half_hz"]),
+                                  "ln_count": float(damping.ln_cell.sum())}
             damping.slow_fraction = float(sections["damping"]["parameters"]["slow_fraction"])
             damping.tau_slow_ms = float(sections["damping"]["parameters"]["tau_slow_ms"])
             restored.append("damping")

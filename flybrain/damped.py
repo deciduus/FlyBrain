@@ -45,7 +45,9 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
                                                   ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_void_p,
-                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float, ctypes.c_float])
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
+                                                  ctypes.c_float, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                                  ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float])
     function.restype = None
     _library = function
     return function
@@ -85,7 +87,38 @@ class Damping:
         self.adapt_b_cell = None  # optional per-neuron increment (float32, n); None means the scalar adapt_b
         self.v_floor = -1.0e9  # off unless declared via set_inhibitory_floor
         self.slow_conductance = 0.0  # >0 turns the slow inhibitory variable into a conductance (per unit weight)
+        self.slow_conductance_max = 0.0  # >0 caps that conductance (measured resting tone)
+        self.presyn_edge = None
+        self.ln_cell = None
+        self.ln_trace = np.zeros(3, dtype=np.float32)
+        self.presyn = {"tau_rise_ms": 25.0, "tau_decay_ms": 1500.0, "f_min": 0.25, "l_half_hz": 0.0, "ln_count": 0.0}
         self.kernel = load_kernel()
+
+    def set_slow_conductance_cap(self, g_max: float) -> dict[str, float]:
+        if isinstance(g_max, bool) or not math.isfinite(g_max) or g_max <= 0:
+            raise ValueError("g_max must be positive and finite")
+        self.slow_conductance_max = float(g_max)
+        return {"slow_conductance_max": self.slow_conductance_max}
+
+    def set_presynaptic_inhibition(self, edge_indices: np.ndarray, ln_indices: np.ndarray, *, l_half_hz: float,
+                                   f_min: float = 0.25, tau_rise_ms: float = 25.0, tau_decay_ms: float = 1500.0) -> dict[str, float]:
+        """Divisive presynaptic inhibition: flagged edges deliver weight * f, with f driven by the
+        population rate of the flagged local neurons (Hz per cell) through a 25 ms rise and a slow decay."""
+        edges = np.asarray(edge_indices, dtype=np.int64).ravel()
+        lns = np.asarray(ln_indices, dtype=np.int64).ravel()
+        n, m = int(self.brain.n), int(len(self.brain.weight))
+        if len(edges) == 0 or edges.min() < 0 or edges.max() >= m or len(lns) == 0 or lns.min() < 0 or lns.max() >= n:
+            raise ValueError("presynaptic inhibition needs valid non-empty edge and local-neuron index sets")
+        for name, value, lo, hi in (("l_half_hz", l_half_hz, 0.01, 1000.0), ("f_min", f_min, 0.0, 1.0),
+                                    ("tau_rise_ms", tau_rise_ms, 0.1, 1e4), ("tau_decay_ms", tau_decay_ms, 0.1, 1e5)):
+            if isinstance(value, bool) or not math.isfinite(value) or not lo <= value <= hi:
+                raise ValueError(f"{name} must lie in [{lo}, {hi}]")
+        self.presyn_edge = np.zeros(m, dtype=np.uint8); self.presyn_edge[edges] = 1
+        self.ln_cell = np.zeros(n, dtype=np.uint8); self.ln_cell[lns] = 1
+        self.ln_trace = np.zeros(3, dtype=np.float32); self.ln_trace[2] = 1.0
+        self.presyn = {"tau_rise_ms": float(tau_rise_ms), "tau_decay_ms": float(tau_decay_ms), "f_min": float(f_min),
+                       "l_half_hz": float(l_half_hz), "ln_count": float(len(np.unique(lns)))}
+        return {"presyn_edges": int(len(np.unique(edges))), "ln_cells": int(len(np.unique(lns))), **self.presyn}
 
     def set_slow_conductance(self, per_unit: float) -> dict[str, float]:
         """Treat the slow inhibitory variable as a conductance relative to leak: G = -g2 * per_unit,
@@ -170,7 +203,10 @@ class Damping:
                 "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post)),
                 "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms,
                 "adapt_per_cell": self.adapt_b_cell is not None, "v_floor": self.v_floor,
-                "slow_conductance": self.slow_conductance}
+                "slow_conductance": self.slow_conductance, "slow_conductance_max": self.slow_conductance_max,
+                "presyn": self.presyn_edge is not None, "presyn_l_half_hz": self.presyn["l_half_hz"],
+                "presyn_f_min": self.presyn["f_min"], "presyn_tau_rise_ms": self.presyn["tau_rise_ms"],
+                "presyn_tau_decay_ms": self.presyn["tau_decay_ms"]}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -198,7 +234,11 @@ class Damping:
                     int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
                     self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data,
                     self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data, self.v_floor,
-                    self.slow_conductance)
+                    self.slow_conductance, self.slow_conductance_max,
+                    None if self.presyn_edge is None else self.presyn_edge.ctypes.data,
+                    None if self.ln_cell is None else self.ln_cell.ctypes.data, self.ln_trace.ctypes.data,
+                    self.presyn["tau_rise_ms"], self.presyn["tau_decay_ms"], self.presyn["f_min"],
+                    self.presyn["l_half_hz"] if self.presyn_edge is not None else 0.0, self.presyn["ln_count"])
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))

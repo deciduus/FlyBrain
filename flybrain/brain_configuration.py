@@ -23,9 +23,10 @@ from flybrain.damped import Damping
 
 def _rules():
     from scripts.probe_olfactory_route import (adaptation_by_class, electrical_eln_to_eln_edges, electrical_eln_to_pn_edges,
-                                               gap_junction_pairs, load_annotations, modulator_edges, slow_inhibition_edges)
+                                               gap_junction_pairs, load_annotations, modulator_edges, orn_outgoing_edges,
+                                               slow_inhibition_edges)
     return (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges, gap_junction_pairs, load_annotations,
-            slow_inhibition_edges, modulator_edges, adaptation_by_class)
+            slow_inhibition_edges, modulator_edges, adaptation_by_class, orn_outgoing_edges)
 
 
 def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple[Damping, dict[str, Any]]:
@@ -36,7 +37,7 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
     ``source`` and weight scales other than 1.0 are rejected here on purpose: the
     declared configuration uses neither.
     """
-    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule, adapt_rule = _rules()
+    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule, adapt_rule, orn_out_rule = _rules()
     if plan.get("sign_variant", "source") != "source" or list(plan.get("weight_scales", [1.0])) != [1.0]:
         raise ValueError("configure_brain supports only source signs and weight scale 1.0")
     if plan.get("damping") is None:
@@ -77,6 +78,14 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         record["inhibitory_floor"] = damping.set_inhibitory_floor(float(plan["inhibitory_floor_mv"]))
     if plan.get("slow_conductance_per_unit") is not None:
         record["slow_conductance"] = damping.set_slow_conductance(float(plan["slow_conductance_per_unit"]))
+    if plan.get("slow_conductance_max") is not None:
+        record["slow_conductance_max"] = damping.set_slow_conductance_cap(float(plan["slow_conductance_max"]))
+    if plan.get("presynaptic_inhibition") is not None:
+        ps = plan["presynaptic_inhibition"]
+        record["presynaptic_inhibition"] = damping.set_presynaptic_inhibition(
+            orn_out_rule(ids, ptr, classes), np.flatnonzero(classes == "ALLN"), l_half_hz=float(ps["l_half_hz"]),
+            f_min=float(ps.get("f_min", 0.25)), tau_rise_ms=float(ps.get("tau_rise_ms", 25.0)),
+            tau_decay_ms=float(ps.get("tau_decay_ms", 1500.0)))
     record["damping"] = damping.parameters()
     return damping, record
 

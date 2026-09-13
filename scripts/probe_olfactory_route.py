@@ -170,6 +170,12 @@ def adaptation_by_class(root: Path, ids: np.ndarray, classes: np.ndarray, table:
     return values
 
 
+def orn_outgoing_edges(ids: np.ndarray, ptr: np.ndarray, classes: np.ndarray) -> np.ndarray:
+    """All outgoing edges of class olfactory cells (ORN terminals)."""
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero((classes == "olfactory")[sources])
+
+
 def slow_inhibition_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from consensus-GABA cells onto class ALPN cells (the GABA-B share is measured on PNs)."""
     import pyarrow.feather as feather
@@ -391,6 +397,15 @@ def run(plan_path: Path, output: Path) -> dict:
             damping.set_inhibitory_floor(float(plan["inhibitory_floor_mv"]))
         if damping is not None and plan.get("slow_conductance_per_unit") is not None:
             damping.set_slow_conductance(float(plan["slow_conductance_per_unit"]))
+        if damping is not None and plan.get("slow_conductance_max") is not None:
+            damping.set_slow_conductance_cap(float(plan["slow_conductance_max"]))
+        if damping is not None and plan.get("presynaptic_inhibition") is not None:
+            ps = plan["presynaptic_inhibition"]
+            graph_arrays = np.load(graph)
+            damping.set_presynaptic_inhibition(orn_outgoing_edges(ids, graph_arrays["ptr"], classes),
+                                               np.flatnonzero(classes == "ALLN"), l_half_hz=float(ps["l_half_hz"]),
+                                               f_min=float(ps.get("f_min", 0.25)), tau_rise_ms=float(ps.get("tau_rise_ms", 25.0)),
+                                               tau_decay_ms=float(ps.get("tau_decay_ms", 1500.0)))
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)

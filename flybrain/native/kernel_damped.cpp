@@ -19,7 +19,11 @@
 //   6. conductance mode for the slow inhibitory variable: when slow_conductance
 //      is nonzero, g2 acts as a conductance G = -g2*slow_conductance relative to
 //      leak, with reversal v_floor: dv/dt = (-(v-rest) + I + G*(v_floor - v))/tau.
-//      Cells with g2 != 0 are then evolved every tick (G held over the tick).
+//      Cells with g2 != 0 are then evolved every tick (G held over the tick);
+//      G is capped at slow_conductance_max (measured resting tone);
+//   7. presynaptic inhibition of flagged (ORN) outgoing edges: a population
+//      trace L of flagged inhibitory-source (LN) spikes with a 25 ms rise and a
+//      slow decay scales delivered weight by f = f_min + (1-f_min)/(1+(L/L_half)^1.5).
 // With factor == 1 and b == 0 the kernel must reproduce the pinned kernel
 // exactly; that parity is tested on the full graph.
 #include <cmath>
@@ -32,10 +36,15 @@ extern "C" void neural_advance_damped(
  float* resource,int64_t* resource_time,float depress_factor,float tau_rec,
  float* adapt,float adapt_b,float tau_adapt,const float* adapt_b_cell,
  int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
- const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor,float slow_conductance) {
+ const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor,float slow_conductance,
+ float slow_conductance_max,const uint8_t* presyn_edge,const uint8_t* ln_cell,float* ln_trace,
+ float tau_rise,float tau_decay,float f_min,float l_half,float ln_count) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
  // adapt_b is the global increment; adapt_b_cell (may be null) overrides it per neuron.
  const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f,conductance=slow&&slow_conductance>0.f;
+ const bool presyn=presyn_edge!=nullptr && ln_cell!=nullptr && l_half>0.f;
+ // ln_trace[0]: fast rising state, ln_trace[1]: slow population activity (Hz per LN cell), ln_trace[2]: current factor f.
+ const float er=std::exp(-dt/tau_rise),ed=std::exp(-dt/tau_decay);
  float av[1024],ag[1024],aw[1024],as[1024];
  for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aw[i]=adapting?std::exp(-dt*i/tau_adapt):1.f;as[i]=slow?std::exp(-dt*i/tau_slow):1.f;}
  const float cs=slow?tau_slow/(20.f-tau_slow):0.f;
@@ -54,7 +63,7 @@ extern "C" void neural_advance_damped(
      else if(conductance && g2[i]!=0.f){
        // Conductance form, exact for G held constant over the interval: v relaxes to
        // (rest + I + G*E)/(1+G) with time constant tau/(1+G); synaptic g term as before.
-       const float G=-g2[i]*slow_conductance,E=v_floor;
+       float G=-g2[i]*slow_conductance;if(slow_conductance_max>0.f && G>slow_conductance_max)G=slow_conductance_max;const float E=v_floor;
        const float ac=d<1024?std::exp(-dt*d*(1.f+G)/20.f):std::exp(-dt*d*(1.f+G)/20.f);
        const float vinf=(-52.f+current+G*E)/(1.f+G);
        // Recompute next from the pre-update voltage with the faster relaxation, keeping the
@@ -78,6 +87,15 @@ extern "C" void neural_advance_damped(
  }
  for(int t=0;t<steps;t++,(*clock)++){
    const int slot=*clock%slots,future=(*clock+delay)%slots;
+   if(presyn){
+     // Two-stage filter: spikes enter a 25 ms rising state which feeds a slow decaying activity trace.
+     // ln_trace[1] is in Hz per LN cell: each spike adds 1000/(ln_count*tau_decay) so a steady rate r gives L = r.
+     const float delivered=ln_trace[0]*(1.f-er);
+     ln_trace[1]=ln_trace[1]*ed+delivered;
+     ln_trace[0]*=er;
+     const float ratio=ln_trace[1]/l_half;const float x=std::pow(ratio,1.5f);
+     ln_trace[2]=f_min+(1.f-f_min)/(1.f+x);
+   }
    // Coupled cells: settle to this tick under last tick's coupling current,
    // then recompute the coupling current from the settled voltages.
    for(int q=0;q<ngap;q++){const int i=gap_cells[q];evolve(i,*clock,drive[i]+gap_current[i]);awaken(i);}
@@ -105,8 +123,9 @@ extern "C" void neural_advance_damped(
      for(int64_t e=ptr[i];e<ptr[i+1];e++){
        const int j=post[e];evolve(j,*clock,drive[j]+gap_current[j]);
        if(refractory[j]==0){
-         if(slow && slow_flag[e]){g[j]+=weight[e]*x*(1.f-slow_fraction);g2[j]+=weight[e]*x*slow_fraction;}
-         else g[j]+=weight[e]*x;
+         const float wx=(presyn && presyn_edge[e])?weight[e]*x*ln_trace[2]:weight[e]*x;
+         if(slow && slow_flag[e]){g[j]+=wx*(1.f-slow_fraction);g2[j]+=wx*slow_fraction;}
+         else g[j]+=wx;
          awaken(j);}
      }
      resource[i]=x*depress_factor;
@@ -114,6 +133,7 @@ extern "C" void neural_advance_damped(
    queue_count[slot]=0;
    for(int q=0;q<queue_count[future];q++){
      const int i=queue[future*n+q];v[i]=-52.f;g[i]=0.f;if(slow)g2[i]=0.f;refractory[i]=rfc;
+     if(presyn && ln_cell[i])ln_trace[0]+=1000.f/(ln_count*tau_decay);
      if(adapting)adapt[i]+=adapt_b_cell?adapt_b_cell[i]:adapt_b;
    }
  }
