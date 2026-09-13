@@ -387,6 +387,8 @@ def run(plan_path: Path, output: Path) -> dict:
             damping.set_slow_inhibition(slow_edges, float(slow_plan["fraction"]), float(slow_plan["tau_ms"]))
         if damping is not None and plan.get("adaptation_by_class") is not None:
             damping.set_adaptation_per_cell(adaptation_by_class(ROOT, ids, classes, plan["adaptation_by_class"]))
+        if damping is not None and plan.get("inhibitory_floor_mv") is not None:
+            damping.set_inhibitory_floor(float(plan["inhibitory_floor_mv"]))
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)

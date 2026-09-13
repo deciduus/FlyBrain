@@ -197,3 +197,16 @@ current whose isolated-cell rate is drawn once, uniformly between 5 and
 Per-receptor spontaneous rates (Hallem and Carlson 2006) are unresolved
 and would replace the uniform draw when obtained. Other sensory classes
 keep zero drive until their spontaneous rates are sourced.
+
+## Inhibitory reversal floor, September 13, 2026
+
+Written before the run. In the resting configuration the driven glomerulus's
+projection neurons were held 80 mV below rest by the slow inhibitory
+variable, because the source LIF's synapses are currents without a reversal
+potential. Wilson and Laurent 2005 measured GABA hyperpolarizing PNs from
+the -39 mV threshold to -56 mV; Gouwens and Wilson 2009 place PN rest near
+-60 mV. Declared stand-in: no synaptic input may drive a membrane below a
+floor 15 mV under rest in real units (about -75 mV, the chloride reversal
+range), scaled by the proxy's 7-of-20 threshold distance to 5.25 under its
+-52 rest, i.e. -57.25. With the floor unset the kernel is unchanged (parity
+test). A conductance-based inhibition is the full treatment and remains open.

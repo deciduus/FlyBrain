@@ -45,7 +45,7 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
                                                   ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_void_p,
-                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p])
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float])
     function.restype = None
     _library = function
     return function
@@ -83,7 +83,15 @@ class Damping:
         self.tau_slow_ms = 400.0
         self.g2 = np.zeros(n, dtype=np.float32)
         self.adapt_b_cell = None  # optional per-neuron increment (float32, n); None means the scalar adapt_b
+        self.v_floor = -1.0e9  # off unless declared via set_inhibitory_floor
         self.kernel = load_kernel()
+
+    def set_inhibitory_floor(self, v_floor: float) -> dict[str, float]:
+        """Lowest membrane potential synaptic input may reach (stand-in for the GABA reversal potential)."""
+        if isinstance(v_floor, bool) or not math.isfinite(v_floor) or not -80.0 <= v_floor < -52.0:
+            raise ValueError("v_floor must lie below the -52 resting potential and above -80")
+        self.v_floor = float(v_floor)
+        return {"v_floor": self.v_floor}
 
     def set_adaptation_per_cell(self, increments: np.ndarray) -> dict[str, float]:
         """Per-neuron adaptation increments (declared per measured cell class); overrides the scalar."""
@@ -150,7 +158,7 @@ class Damping:
                 "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms,
                 "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post)),
                 "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms,
-                "adapt_per_cell": self.adapt_b_cell is not None}
+                "adapt_per_cell": self.adapt_b_cell is not None, "v_floor": self.v_floor}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -177,7 +185,7 @@ class Damping:
                     None if self.adapt_b_cell is None else self.adapt_b_cell.ctypes.data,
                     int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
                     self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data,
-                    self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data)
+                    self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data, self.v_floor)
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))

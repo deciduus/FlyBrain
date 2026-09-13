@@ -12,7 +12,10 @@
 //      every tick, so the coupling also acts as an electrical load;
 //   4. slow inhibitory component: edges flagged slow deliver a fraction f of
 //      their weight into a second synaptic variable g2 with time constant
-//      tau_slow instead of the 5 ms variable (GABA-B share on PNs, measured).
+//      tau_slow instead of the 5 ms variable (GABA-B share on PNs, measured);
+//   5. inhibitory reversal floor: the membrane cannot be driven below v_floor by
+//      synaptic input (current-based inhibition has no reversal; a floor is the
+//      declared stand-in for the GABA reversal potential).
 // With factor == 1 and b == 0 the kernel must reproduce the pinned kernel
 // exactly; that parity is tested on the full graph.
 #include <cmath>
@@ -25,7 +28,7 @@ extern "C" void neural_advance_damped(
  float* resource,int64_t* resource_time,float depress_factor,float tau_rec,
  float* adapt,float adapt_b,float tau_adapt,const float* adapt_b_cell,
  int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
- const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2) {
+ const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
  // adapt_b is the global increment; adapt_b_cell (may be null) overrides it per neuron.
  const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f;
@@ -44,6 +47,7 @@ extern "C" void neural_advance_damped(
      float next=-52.f+(v[i]+52.f)*a+current*(1.f-a)+g[i]*(a-b)/3.f;
      if(adapting){const float w=d<1024?aw[d]:std::exp(-dt*d/tau_adapt);next-=adapt[i]*cw*(a-w);adapt[i]*=w;}
      if(slow){const float s2=d<1024?as[d]:std::exp(-dt*d/tau_slow);next+=g2[i]*cs*(a-s2);g2[i]*=s2;}
+     if(next<v_floor)next=v_floor;
      v[i]=next;g[i]*=b;}
    last[i]=now;
  };
