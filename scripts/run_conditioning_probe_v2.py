@@ -37,11 +37,14 @@ def trial_layout(plan: dict, arm: dict) -> dict:
         raise ValueError("all durations must be multiples of step_ms")
     total = lead + onset + duration + tail
     teacher = np.zeros(total // dt, dtype=bool)
-    for start in arm["teacher_starts_after_onset_ms"]:
-        if start % dt:
-            raise ValueError("teacher starts must be grid aligned")
+    pulses = arm.get("teacher_pulses_ms")
+    if pulses is None:
+        pulses = [(start, plan["teacher_pulse_ms"]) for start in arm["teacher_starts_after_onset_ms"]]
+    for start, length in pulses:
+        if start % dt or length % dt or length <= 0:
+            raise ValueError("teacher pulses must be grid aligned with positive length")
         lo = (lead + onset + start) // dt
-        hi = lo + plan["teacher_pulse_ms"] // dt
+        hi = lo + length // dt
         if lo < 0 or hi > len(teacher):
             raise ValueError("teacher pulse lies outside the trial")
         teacher[lo:hi] = True
@@ -89,17 +92,17 @@ def run(plan_path: Path, output: Path) -> dict:
     gc.collect()
     dt = plan["step_ms"]
     cue_types = {"A": plan["cue_a"], "B": plan["cue_b"]}
-    phases = [int(x) for x in plan.get("test_onset_phases_ms", [0])]
-    if not phases or any(x % dt or x < 0 for x in phases):
-        raise ValueError("test_onset_phases_ms must be nonnegative grid-aligned offsets")
+    phases = [float(x) for x in plan.get("test_peak_rates_hz", [plan["peak_rate_hz"]])]
+    if not phases or any(x <= 10 or x > 200 for x in phases):
+        raise ValueError("test_peak_rates_hz must be within the source ORN range")
     series = {}
     for cue, orn_type in cue_types.items():
-        for phase in sorted(set([0] + phases)):
-            vectors, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"] + phase),
-                                                   float(plan["odor_duration_ms"]), float(plan["peak_rate_hz"]), float(dt),
-                                                   tail_ms=float(plan["trial_tail_ms"] - phase))
-            series[(cue, phase)] = vectors
-            if phase == 0:
+        for peak in sorted(set([float(plan["peak_rate_hz"])] + phases)):
+            vectors, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]),
+                                                   float(plan["odor_duration_ms"]), peak, float(dt),
+                                                   tail_ms=float(plan["trial_tail_ms"]))
+            series[(cue, peak)] = vectors
+            if peak == float(plan["peak_rate_hz"]):
                 write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
     rule_name = plan.get("rule", "candidate_eligibility")
     if rule_name not in ("candidate_eligibility", "measured_timing"):
@@ -116,9 +119,9 @@ def run(plan_path: Path, output: Path) -> dict:
         damping, record = configure_brain(config, model, graph)
         return model, damping, record
 
-    def run_trial(model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, phase=0):
+    def run_trial(model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, phase=None):
         """One trial: lead (no input), then the odor series; teacher pulses per mask."""
-        vectors = series[(cue, phase)]
+        vectors = series[(cue, float(plan["peak_rate_hz"]) if phase is None else phase)]
         total = lead_bins + len(vectors)
         for row in range(total):
             drive = zero if row < lead_bins else vectors[row - lead_bins]
@@ -146,16 +149,16 @@ def run(plan_path: Path, output: Path) -> dict:
                         restored.set_enabled(False)
                         restored.trace.fill(0)
                         del restored
-                rows = len(series[(cue, phase)])
+                rows = len(series[(cue, phase)])  # phase is a peak rate here
                 counts = np.zeros((rows, len(selected)), dtype=np.int32)
                 totals = np.zeros(rows, dtype=np.int64)
                 mask = np.zeros(rows, dtype=bool)
                 run_trial(model, damping, cue, mask, 0, None, counts, totals, 0, phase)
-                lo, hi = onset_bin + phase // dt, response_end + phase // dt
+                lo, hi = onset_bin, response_end
                 response = int(counts[lo:hi, -1].sum())
-                path = output / f"{label}-test-{cue}-phase{phase}.npz"
+                path = output / f"{label}-test-{cue}-peak{phase:g}.npz"
                 np.savez_compressed(path, selected_indices=selected, selected_counts=counts, total_counts=totals)
-                per_phase.append({"phase_ms": phase, "mbon_response_spikes": response, "teacher_spikes": int(counts[:, -2].sum()),
+                per_phase.append({"peak_rate_hz": phase, "mbon_response_spikes": response, "teacher_spikes": int(counts[:, -2].sum()),
                                   "kc_active": int((counts[lo:hi, :-2].sum(0) > 0).sum()), "graph_spikes": int(totals.sum()),
                                   "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path)})
                 del model, damping
@@ -171,7 +174,7 @@ def run(plan_path: Path, output: Path) -> dict:
     started = time.perf_counter()
     baseline = test_cues("baseline")
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
-              "cue_types": cue_types, "rule": rule_name, "test_onset_phases_ms": phases, "eligible_edges": int(len(edges)),
+              "cue_types": cue_types, "rule": rule_name, "test_peak_rates_hz": phases, "eligible_edges": int(len(edges)),
               "baseline": baseline, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
     print(json.dumps({"phase": "baseline", "responses": {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in baseline.items()},

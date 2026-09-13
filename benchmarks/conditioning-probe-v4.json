@@ -1,0 +1,163 @@
+{
+  "schema": "flybrain.odor_conditioning_probe.v1",
+  "brain_configuration": "benchmarks/olfactory-route-measured-slow.json",
+  "circuit_run": "outputs/conditioning-circuit/20260913T085447619968Z-ee317956",
+  "mbon_id": 10704,
+  "teacher_id": 11900,
+  "side": "L",
+  "cue_rule": "The two ORN types with the largest, non-overlapping Kenyon cell sets in the slow-inhibition olfactory run (docs/findings/2026-09-13-slow-inhibition.md): A = ORN_DM5 (310 cells), B = ORN_VA6 (285 cells). Chosen by that rule before any conditioning outcome.",
+  "cue_a": "ORN_DM5",
+  "cue_b": "ORN_VA6",
+  "step_ms": 5,
+  "odor_onset_ms": 500,
+  "odor_duration_ms": 1000,
+  "trial_tail_ms": 1500,
+  "peak_rate_hz": 68.0,
+  "teacher_current": 30.0,
+  "teacher_pulse_ms": 20,
+  "training_trials": 3,
+  "eta": 0.003,
+  "minimum_fraction": 0.1,
+  "eligibility_tau_ms": 500.0,
+  "conditions": [
+    {
+      "name": "forward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "frozen",
+      "learning": false,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "backward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -1200,
+          100
+        ],
+        [
+          -1080,
+          100
+        ],
+        [
+          -960,
+          100
+        ],
+        [
+          -840,
+          100
+        ],
+        [
+          -720,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "unpaired",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -6600,
+          100
+        ],
+        [
+          -6480,
+          100
+        ],
+        [
+          -6360,
+          100
+        ],
+        [
+          -6240,
+          100
+        ],
+        [
+          -6120,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "no_teacher_current",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": []
+    }
+  ],
+  "trial_lead_ms": 7000,
+  "test_cues": [
+    "A",
+    "B"
+  ],
+  "response_window": "MBON11 L spikes from odor onset to 200 ms after odor offset",
+  "reset_policy": "Fresh NativeBrain, fresh damping state and fresh transduction state for every training arm and every cue test. Tests import only the saved plastic weights, clear eligibility traces and disable learning.",
+  "boundary": "Cues are measured-transduction odor pulses from flybrain.odor_world, not odorants; the teacher is a synthetic current in the candidate dopamine neuron. The rule receives only observed spike counts. The brain configuration is the declared calibration comparator, not a validated fly. Three trials per arm, no parameter search. Rule 2: measured timing kernel (Handler 2019 Fig. 2E, graphical), eta ln(2)/300 per spike pair, fraction ceiling 2.0 (chosen). Readout: five declared onset phases per cue, mean and SD.",
+  "rule": "measured_timing",
+  "rule_spec": "docs/research/2026-09-13-timing-rule-spec.md",
+  "predictions_before_run": [
+    "forward depresses A beyond twice the baseline SD; B within noise",
+    "backward potentiates A; B within noise",
+    "unpaired and no teacher current: A within noise (endogenous teacher spikes during the odor still act, at ISI near 0, so some depression may remain; that is the measured rule's prediction, not a failure of the rule)",
+    "frozen: identical to baseline"
+  ],
+  "test_peak_rates_hz": [
+    64.0,
+    66.0,
+    68.0,
+    70.0,
+    72.0
+  ],
+  "teacher_protocol": "Handler 2019 explant DAN activation: five 100 ms pulses with 20 ms gaps (about 600 ms), here as current 30 in left PPL101 (isolated-cell rate about 133 Hz). Forward: DAN onset at odor onset (ISI 0, strongest measured depression). Backward: DAN onset 1.2 s before odor onset (strongest measured potentiation). Unpaired: DAN block ending 6 s before odor onset (measured null). Trial lead 7 s so the unpaired block fits.",
+  "readout": "Five declared odor peak rates (64 to 72 Hz) per cue on fresh brains; mean and SD. Onset-phase repeats were void: a silent fresh brain is shift-invariant (run 3)."
+}

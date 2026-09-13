@@ -26,6 +26,17 @@ class OdorConditioningLayoutTests(unittest.TestCase):
         self.assertFalse(layouts["backward"]["teacher"][onset - 90:].any())  # last pulse ends 480 ms before onset
         self.assertFalse(layouts["unpaired"]["teacher"][:offset + 100].any())
 
+    def test_handler_block_layout(self):
+        plan = json.loads((PLAN.parent / "conditioning-probe-v4.json").read_text())
+        layouts = {a["name"]: trial_layout(plan, a) for a in plan["conditions"]}
+        dt = plan["step_ms"]
+        onset = (plan["trial_lead_ms"] + plan["odor_onset_ms"]) // dt
+        self.assertEqual(layouts["forward"]["teacher"].sum(), 100)  # 5 x 100 ms
+        self.assertTrue(layouts["forward"]["teacher"][onset])
+        self.assertTrue(layouts["backward"]["teacher"][onset - 240])
+        self.assertFalse(layouts["backward"]["teacher"][onset - 240 + 116:].any())
+        self.assertFalse(layouts["unpaired"]["teacher"][onset - 1200:].any())
+
     def test_pulse_outside_trial_is_rejected(self):
         plan = json.loads(PLAN.read_text())
         with self.assertRaises(ValueError):
