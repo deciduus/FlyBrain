@@ -1,0 +1,17 @@
+# Local environments and downloaded model assets
+.runtime/
+.venv/
+node_modules/
+.cache/
+
+# Experiment output (retain small source-authored documentation separately)
+outputs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local configuration and temporary files
+.env
+.env.*
+*.log
+*.pid
