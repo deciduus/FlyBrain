@@ -56,9 +56,12 @@ the source's per-contact gain against paired recordings at ORN-to-PN (ratio
 [eLN correction finding](findings/2026-09-13-eln-correction.md) removed their
 chemical output onto projection neurons, as recorded by Yaksi and Wilson 2010:
 Kenyon cell responders fall from 100 percent to 6 to 8 percent, partly
-odor-specific, MBON11 and PPL101 respond. The remaining defect is sustained
-320 Hz firing of the same 30 local neurons through their other outputs;
-uniform depression removes it only by silencing the mushroom body relay.
+odor-specific, MBON11 and PPL101 respond. The [stage 2 finding](findings/2026-09-13-damping-stage2.md) adds
+spike-frequency adaptation fitted to Seki et al. 2010: the Kenyon cell code
+stays in range (5.6 to 7.2 percent, odor-specific) but the local neuron
+cluster still self-sustains at 130 to 290 Hz against a measured 10 to 60 Hz.
+Current best olfactory comparator: eLN rule plus adapt-low
+(benchmarks/olfactory-route-adapt-low.json).
 
 **Previous sprint outcome:** the candidate rule and saved parameters work mechanically,
 but this attempt does not establish selective learning. Forward, backward,
@@ -83,7 +86,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 
 | Priority | Next investigation | Evidence needed before progressing |
 | --- | --- | --- |
-| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. **Next:** source a Drosophila spike-frequency adaptation constant and run stage 2 (adaptation, universal) with the eLN rule and no depression; alternative is an electrical treatment of eLN-to-eLN edges (weaker evidence). Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
+| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. Stage 2 adaptation (Seki 2010) done: odor code in range, cluster still sustains. **Next, to declare before running:** either (a) treat eLN-to-eLN chemical edges like eLN-to-PN (Huang 2010: gap junctions plus cholinergic, not cleanly separated), or (b) a rate-limiting mechanism with a measured ceiling for these cells (Seki 2010: 10 to 60 Hz under direct current), or (c) obtain the eLN coupling coefficients (Yaksi 2010 Fig. 4C) and model electrical coupling explicitly. Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
 | 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |
