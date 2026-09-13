@@ -50,12 +50,31 @@
           </div>
           <p id="body-caption" class="caption">Neural mode only.</p>
         </article>
+
+        <article class="scene-card anatomy-card" aria-labelledby="anatomy-heading">
+          <header class="card-heading anatomy-heading"><div><p class="eyebrow">Placed source cell categories</p><h2 id="anatomy-heading">Soma anatomy</h2></div><p id="anatomy-status" class="data-status" aria-live="polite">Loading anatomical artifact</p></header>
+          <div class="anatomy-tools" role="group" aria-label="Source cell category filters">
+            <button type="button" data-anatomy-filter="all" aria-pressed="true" disabled>All</button>
+            <button type="button" data-anatomy-filter="brain" aria-pressed="false" disabled>Brain</button>
+            <button type="button" data-anatomy-filter="optic" aria-pressed="false" disabled>Optic</button>
+            <button type="button" data-anatomy-filter="vnc" aria-pressed="false" disabled>VNC</button>
+            <button type="button" data-anatomy-filter="other" aria-pressed="false" disabled>Other</button>
+            <button id="anatomy-reset" class="anatomy-reset" type="button" disabled>Reset view</button>
+          </div>
+          <div id="anatomy-stage" class="anatomy-stage is-empty" aria-busy="true">
+            <canvas id="anatomy-canvas" role="img" aria-label="Interactive three-dimensional view of placed MaleCNS neuron cell bodies; drag to orbit, use the mouse wheel to zoom" tabindex="0" hidden></canvas>
+            <div id="anatomy-empty" class="empty-state"><span aria-hidden="true">◌</span><p>The local anatomical artifact will appear here when available.</p></div>
+          </div>
+          <dl class="anatomy-metrics"><div><dt>Placed soma</dt><dd id="anatomy-placed">—</dd></div><div><dt>Spiking placed</dt><dd id="anatomy-spiking">—</dd></div><div><dt>Unplaced activity</dt><dd id="anatomy-unplaced">—</dd></div></dl>
+          <p id="anatomy-caption" class="caption">No anatomical activity data yet.</p>
+          <details class="anatomy-about"><summary>How to read this view</summary><p>Each point is a released soma coordinate, not a neuron mesh. Filters group source superclass annotations, not exact neuropil geography. The display maps raw X/Z/Y axes without changing the stored positions. Highlight intensity is a display-only decay of exact sparse spike updates. Activity without a placed soma is counted separately.</p></details>
+        </article>
       </section>
 
       <section class="activity-card" aria-labelledby="activity-heading">
-        <header class="card-heading"><div><p class="eyebrow">Recorded from the running graph</p><h2 id="activity-heading">Neural activity</h2></div><p id="activity-status" class="data-status">Waiting for sampled activity</p></header>
+        <header class="card-heading"><div><p class="eyebrow">Simulated activity</p><h2 id="activity-heading">Neural activity</h2></div><p id="activity-status" class="data-status">Waiting for sampled activity</p></header>
         <div class="activity-summary">
-          <dl><div><dt>Neurons</dt><dd id="neuron-count">166,700</dd></div><div><dt>Active now</dt><dd id="active-count">—</dd></div><div><dt>Spikes / sample</dt><dd id="spike-count">—</dd></div><div><dt>Sim time</dt><dd id="sim-time">—</dd></div></dl>
+          <dl><div><dt>Neurons</dt><dd id="neuron-count">166,700</dd></div><div><dt>Active / sample</dt><dd id="active-count">—</dd></div><div><dt>Spikes / sample</dt><dd id="spike-count">—</dd></div><div><dt>Sim time</dt><dd id="sim-time">—</dd></div></dl>
           <div class="readout-summary"><p class="eyebrow">Declared readout</p><p id="readout-text">No neural readout reported.</p><div id="readout-bars" class="readout-bars" aria-label="Service-supplied neural readout rates"></div></div>
         </div>
         <div class="trace-wrap">
@@ -81,5 +100,6 @@
       <details class="about-card"><summary>About this neural experiment</summary><div><p>This view reports activity from a 166,700-neuron MaleCNS graph. The model uses fixed dynamics; learning is off.</p><p>The sensory transform and brain-to-body readout are engineered interfaces. Body images come from the physics service; a paused body view is labeled after the control connection is released. These observations do not establish natural perception or learning.</p><p id="about-provenance">Local runtime provenance has not been reported yet.</p></div></details>
     </main>
     <script src="./brain.js"></script>
+    <script src="./anatomy.js"></script>
   </body>
 </html>

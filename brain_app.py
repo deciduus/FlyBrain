@@ -19,6 +19,7 @@ STATIC_FILES = {
     "/brain.html": ("brain.html", "text/html; charset=utf-8"),
     "/brain.js": ("brain.js", "text/javascript; charset=utf-8"),
     "/brain.css": ("brain.css", "text/css; charset=utf-8"),
+    "/anatomy.js": ("anatomy.js", "text/javascript; charset=utf-8"),
 }
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -53,6 +54,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.runtime.get_history(int(raw_limit)))
             elif path == "/api/info":
                 self._json(200, self.server.runtime.get_info())
+            elif path == "/api/anatomy/manifest":
+                self._json(200, self.server.runtime.get_anatomy_manifest())
+            elif path == "/api/anatomy/activity":
+                self._json(200, self.server.runtime.get_anatomy_activity())
+            elif path.startswith("/api/anatomy/assets/"):
+                self._bytes(200, self.server.runtime.get_anatomy_asset(path[len("/api/anatomy/assets/"):]),
+                            "application/octet-stream")
             elif path == "/api/body-frame.jpg":
                 body, content_type = self.server.runtime.get_body_frame()
                 self._bytes(200, body, content_type)

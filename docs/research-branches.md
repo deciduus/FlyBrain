@@ -108,6 +108,24 @@ and held-out evidence that distinguishes its mechanism from its controls. The
 result may be modest: a well-tested internal heading variable or a bounded
 adaptive correction is more useful than an unexamined claim of a whole brain.
 
+### Later physical embodiment and robotics
+
+A functional robotics model is a possible extension of this branch. Its shared
+foundation is a specified body interface: joint frames and ranges, mass and
+inertia with units, actuator effort and speed limits, sensor placement and
+sampling, contact response, and the delay between sensing and action. These
+properties should remain inspectable when visual materials or meshes change.
+
+The next wing study tests an articulated mechanical model independently of the
+working walking experiments. A movable wing establishes articulation; air forces,
+stability, and flight control require separate measurements. Blender is reserved
+for a focused geometry/material inspection once that model is ready, with physical
+parameters retained alongside visual assets.
+
+An eventual robot would need its own feasible actuator and sensor specification,
+power budget, calibration and hardware trials. Current fly geometry and joint
+control are inputs to that design investigation, not a robot-ready specification.
+
 ## 2. Transfer to a non-LLM software/tool harness
 
 **Status: documented for later.** This branch does not begin by attaching the fly

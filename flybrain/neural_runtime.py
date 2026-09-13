@@ -55,6 +55,9 @@ DEFAULT_STIMULUS = {
         "beacon_width": 0.12,
     },
 }
+DEFAULT_EXPERIMENT = {"enabled": False, "id": None, "feedback_mode": "live",
+                      "motor_mode": "normal", "fixed_heading_rad": 0.0,
+                      "observation_index": 0, "replay_length": 0}
 
 
 def utc_now() -> str:
@@ -117,6 +120,35 @@ def validate_action(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("action body must be a JSON object")
     action = payload.get("action")
+    if action == "experiment_config":
+        if set(payload) != {"action", "config"} or not isinstance(payload["config"], dict):
+            raise ValueError("experiment_config requires action and config")
+        config = payload["config"]
+        if set(config) - {"feedback_mode", "motor_mode", "fixed_heading_rad", "replay_headings"}:
+            raise ValueError("unknown experiment configuration field")
+        mode = config.get("feedback_mode", "live")
+        motor = config.get("motor_mode", "normal")
+        if mode not in {"live", "fixed", "replay"} or motor not in {"normal", "zero"}:
+            raise ValueError("invalid experiment feedback or motor mode")
+        headings = config.get("replay_headings", [])
+        if not isinstance(headings, list) or len(headings) > 1000:
+            raise ValueError("replay_headings must be a list of at most 1000 headings")
+        if (mode == "replay") != bool(headings):
+            raise ValueError("only replay feedback requires a nonempty heading sequence")
+        return {"action": action, "config": {
+            "feedback_mode": mode, "motor_mode": motor,
+            "fixed_heading_rad": _finite_number(config.get("fixed_heading_rad", 0.0), "fixed_heading_rad", -math.pi, math.pi),
+            "replay_headings": [_finite_number(x, "replay heading", -math.pi, math.pi) for x in headings],
+        }}
+    if action == "step":
+        if set(payload) != {"action", "observations", "experiment_id"}:
+            raise ValueError("step requires observations and experiment_id")
+        count = payload["observations"]
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 10:
+            raise ValueError("observations must be an integer from 1 to 10")
+        if not isinstance(payload["experiment_id"], str) or not 1 <= len(payload["experiment_id"]) <= 64:
+            raise ValueError("invalid experiment_id")
+        return dict(payload)
     if action in {"resume", "pause", "reset"}:
         if set(payload) != {"action"}:
             raise ValueError(f"{action} does not accept additional fields")
@@ -337,6 +369,11 @@ class NeuralRuntime:
         self._last_body_wall_seconds = 0.0
         self._process = None
         self._source_hashes: dict[str, str] = {}
+        self._experiment = copy.deepcopy(DEFAULT_EXPERIMENT)
+        self._replay_headings: list[float] = []
+        self._anatomy = None
+        self._anatomy_activity: dict[str, Any] | None = None
+        self._anatomy_error = "Anatomy has not been initialized"
         self._state: dict[str, Any] = {
             "status": "initializing",
             "paused": True,
@@ -349,6 +386,8 @@ class NeuralRuntime:
             "neural_step_ms": NEURAL_STEP_MS,
             "stimulus": copy.deepcopy(self._stimulus),
             "last_applied_input_steps": [],
+            "experiment": copy.deepcopy(self._experiment),
+            "stepping": False,
             "sensory_preview": {"sample_id": 0, "width": 32, "height": 16, "values": [0.0] * 512,
                                 "source": "retinal_luminance_binned_from_inferred_uv"},
             "activity": {"spikes_interval": 0, "active_neurons_interval": 0, "cumulative_spikes": 0, "readouts": []},
@@ -377,6 +416,30 @@ class NeuralRuntime:
         with self._lock:
             return {"observation_interval_ms": OBSERVATION_INTERVAL_MS,
                     "samples": copy.deepcopy(list(self._history)[-limit:])}
+
+    def get_anatomy_manifest(self) -> dict[str, Any]:
+        if self._anatomy is None:
+            raise RuntimeError(self._anatomy_error)
+        return self._anatomy.manifest
+
+    def get_anatomy_asset(self, filename: str) -> bytes:
+        manifest = self.get_anatomy_manifest()
+        allowed = {item["path"] for item in manifest["assets"].values()}
+        if filename not in allowed or Path(filename).name != filename:
+            raise ValueError("unknown anatomical asset")
+        from flybrain.anatomy import DEFAULT_OUTPUT_DIR
+        path = (DEFAULT_OUTPUT_DIR / filename).resolve()
+        if path.parent != DEFAULT_OUTPUT_DIR.resolve():
+            raise ValueError("invalid anatomical asset path")
+        return path.read_bytes()
+
+    def get_anatomy_activity(self) -> dict[str, Any]:
+        with self._lock:
+            if self._anatomy_activity is None:
+                raise RuntimeError(self._anatomy_error)
+            return {**copy.deepcopy(self._anatomy_activity),
+                    "runtime_status": self._state["status"], "paused": self._state["paused"],
+                    "stepping": self._state["stepping"]}
 
     def get_info(self) -> dict[str, Any]:
         setup = json.loads(SETUP_MANIFEST_PATH.read_text(encoding="utf-8")) if SETUP_MANIFEST_PATH.is_file() else None
@@ -477,6 +540,7 @@ class NeuralRuntime:
             "graph_sha256": setup["graph_artifact"]["sha256"],
             "kernel_binary_sha256": setup["build"]["binary_sha256"],
             "kernel_source_sha256": setup["build"]["kernel_source_sha256"],
+            "runtime_source_sha256": file_sha256(Path(__file__)),
         }
         self._process = psutil.Process()
         self._readouts = copy.deepcopy(model["readouts"])
@@ -486,6 +550,19 @@ class NeuralRuntime:
         if int(self._brain.ptr[-1]) != int(setup["graph_artifact"]["edges"]):
             raise RuntimeError("loaded MaleCNS edge count differs from the setup manifest")
         self._decoder = FixedReadoutDecoder(self._readouts)
+        try:
+            from flybrain.anatomy import AnatomyObserver
+            observer = AnatomyObserver()
+            if observer.manifest["source"]["graph_sha256"] != actual_graph_sha256:
+                raise RuntimeError("Anatomy export does not match the loaded neural graph")
+            if observer.manifest["source"]["annotations_sha256"] != file_sha256(ANNOTATIONS_PATH):
+                raise RuntimeError("Anatomy export does not match the local annotation table")
+            self._anatomy = observer
+            self._anatomy_activity = observer.summarize(np.zeros(self._brain.n, dtype=np.int32),
+                                                       self._sample_id, self._trial_id, 0.0)
+            self._anatomy_error = ""
+        except (OSError, ValueError, RuntimeError) as error:
+            self._anatomy_error = f"Anatomy unavailable: {error}"
         self._load_retina_metadata()
         self._trial_sim_origin_ms = float(self._brain.sim_ms)
         source = {"neurons": int(self._brain.n), "edges": int(self._brain.ptr[-1]),
@@ -540,9 +617,7 @@ class NeuralRuntime:
             luminance = np.clip(parameters["background"] + parameters["contrast"] * (0.5 + 0.5 * np.sin(phase)),
                                 0.0, 1.0).astype(np.float32)
         elif kind == "beacon":
-            heading = 0.0
-            if self._body_state and isinstance(self._body_state.get("heading_rad"), (int, float)):
-                heading = float(self._body_state["heading_rad"])
+            heading = self._feedback_heading()
             relative = (parameters["beacon_angle_rad"] - heading + math.pi) % (2 * math.pi) - math.pi
             center_x = (0.5 + relative / (2 * math.pi)) % 1.0
             dx = np.abs(self._brain.uv[:, 0] - center_x)
@@ -553,6 +628,79 @@ class NeuralRuntime:
             luminance = np.clip(parameters["background"] + (parameters["intensity"] - parameters["background"]) * field,
                                 0.0, 1.0).astype(np.float32)
         return luminance
+
+    def _feedback_heading(self) -> float:
+        mode = self._experiment["feedback_mode"] if self._experiment["enabled"] else "live"
+        if mode == "fixed":
+            return float(self._experiment["fixed_heading_rad"])
+        if mode == "replay":
+            index = self._experiment["observation_index"]
+            if index >= len(self._replay_headings):
+                raise ValueError("recorded heading sequence exhausted; reset before another trial")
+            return self._replay_headings[index]
+        heading = (self._body_state or {}).get("heading_rad", 0.0)
+        if isinstance(heading, bool) or not isinstance(heading, (int, float)) or not math.isfinite(heading):
+            raise RuntimeError("body returned an invalid feedback heading")
+        return float(heading)
+
+    def _configure_experiment(self, config: dict[str, Any]) -> None:
+        if self._record_handle is not None:
+            raise ValueError("configure the experiment before starting its recording")
+        if not self._is_paused() or self._state["sim_time_s"] != 0.0:
+            raise ValueError("experiment configuration requires a paused, freshly reset model")
+        self._replay_headings = list(config["replay_headings"])
+        self._experiment = {**DEFAULT_EXPERIMENT, "enabled": True, "id": str(uuid.uuid4()),
+                            "feedback_mode": config["feedback_mode"], "motor_mode": config["motor_mode"],
+                            "fixed_heading_rad": config["fixed_heading_rad"],
+                            "replay_length": len(self._replay_headings)}
+        with self._lock:
+            self._state["experiment"] = copy.deepcopy(self._experiment)
+
+    def _step_experiment(self, payload: dict[str, Any], cancelled: threading.Event | None) -> dict[str, Any]:
+        if (not self._is_paused() or not self._experiment["enabled"]
+                or payload["experiment_id"] != self._experiment["id"]):
+            raise ValueError("step requires the current paused experiment ID")
+        if not self._state["body"]["requested"]:
+            raise ValueError("behavior experiment requires the body connection")
+        count = payload["observations"]
+        if (self._experiment["feedback_mode"] == "replay" and
+                self._experiment["observation_index"] + count > len(self._replay_headings)):
+            raise ValueError("step exceeds the available recorded heading sequence")
+        samples = []
+        self._active_segment_start = time.perf_counter()
+        with self._lock:
+            self._state["stepping"] = True
+            self._state["last_step"] = {"experiment_id": self._experiment["id"],
+                                        "requested": count, "completed": 0, "sample_ids": [], "status": "running"}
+        try:
+            for _ in range(count):
+                if self._stop.is_set() or (cancelled and cancelled.is_set()):
+                    raise RuntimeError("bounded step interrupted; inspect completed samples before retrying")
+                self._advance_observation()
+                samples.append(copy.deepcopy(self._history[-1]))
+                with self._lock:
+                    self._state["last_step"].update(completed=len(samples), sample_ids=[x["sample_id"] for x in samples])
+                if not self._state["body"]["connected"]:
+                    raise RuntimeError("body connection failed during the experiment")
+        except Exception as error:
+            with self._lock:
+                self._state["last_step"].update(status="failed", error=str(error))
+            self._experiment["enabled"] = False
+            self._pause(detach=True)
+            raise
+        finally:
+            if self._active_segment_start is not None:
+                self._active_wall_accum += time.perf_counter() - self._active_segment_start
+                self._active_segment_start = None
+            with self._lock:
+                self._state["stepping"] = False
+                self._state["active_wall_s"] = self._active_wall_accum
+                self._state["experiment"] = copy.deepcopy(self._experiment)
+                if self._state["last_step"]["status"] == "running":
+                    self._state["last_step"]["status"] = "completed"
+        result = self.get_state()
+        result["step_samples"] = samples
+        return result
 
     def _preview(self, luminance: np.ndarray) -> dict[str, Any]:
         sums = np.bincount(self._preview_bins, weights=luminance, minlength=512)
@@ -630,6 +778,8 @@ class NeuralRuntime:
         try:
             payload, action = command.payload, command.payload["action"]
             if action == "resume":
+                if self._experiment["enabled"]:
+                    raise ValueError("a bench experiment uses bounded steps; Pause or Reset to leave it")
                 if self._is_paused():
                     self._active_segment_start = time.perf_counter()
                 with self._lock:
@@ -637,6 +787,9 @@ class NeuralRuntime:
                     if self._state["body"]["requested"]:
                         self._state["body"] = self._body_payload(requested=True, status="waiting")
             elif action == "pause":
+                self._experiment["enabled"] = False
+                with self._lock:
+                    self._state["experiment"] = copy.deepcopy(self._experiment)
                 self._pause(detach=True)
             elif action == "reset":
                 self._reset()
@@ -664,7 +817,12 @@ class NeuralRuntime:
                         )
             elif action == "recording":
                 self._start_recording() if payload["enabled"] else self._finish_recording("manual_stop")
-            command.result = self.get_state()
+            elif action == "experiment_config":
+                self._configure_experiment(payload["config"])
+            elif action == "step":
+                command.result = self._step_experiment(payload, command.cancelled)
+            if command.result is None:
+                command.result = self.get_state()
         except Exception as error:
             command.error = error
         finally:
@@ -702,13 +860,18 @@ class NeuralRuntime:
         self._trial_sim_origin_ms = float(self._brain.sim_ms)
         self._active_wall_accum = 0.0
         self._cumulative_spikes = 0
+        self._experiment = copy.deepcopy(DEFAULT_EXPERIMENT)
+        self._replay_headings = []
         self._history.clear()
         self._stimulus = copy.deepcopy(DEFAULT_STIMULUS)
         self._pulse_restore = None
         self._pulse_until_ms = None
         luminance = self._make_luminance(0.0)
         decoded = self._decoder.decode(np.zeros(self._brain.n, dtype=np.int32), OBSERVATION_INTERVAL_MS / 1000.0)
+        anatomy = (self._anatomy.summarize(np.zeros(self._brain.n, dtype=np.int32), self._sample_id,
+                                          self._trial_id, 0.0) if self._anatomy is not None else None)
         with self._lock:
+            self._anatomy_activity = anatomy
             self._state.update(paused=True, trial_id=self._trial_id, sim_time_s=0.0, active_wall_s=0.0,
                                real_time_factor=0.0, stimulus=copy.deepcopy(self._stimulus),
                                sensory_preview=self._preview(luminance),
@@ -716,6 +879,8 @@ class NeuralRuntime:
                                          "cumulative_spikes": 0, "readouts": decoded["readouts"]},
                                decoder=decoded,
                                last_applied_input_steps=[],
+                               experiment=copy.deepcopy(self._experiment), stepping=False, last_step=None,
+                               motor_applied_drive=[0.0, 0.0],
                                body=self._body_payload(requested=requested, status="waiting" if requested else "off"))
 
     def _publish_stimulus_preview(self) -> None:
@@ -727,6 +892,9 @@ class NeuralRuntime:
 
     def _advance_observation(self) -> None:
         interval_start = time.perf_counter()
+        feedback = {"mode": self._experiment["feedback_mode"] if self._experiment["enabled"] else "live",
+                    "heading_rad": self._feedback_heading(),
+                    "observation_index": self._experiment["observation_index"]}
         counts_total: np.ndarray | None = None
         last_luminance = None
         kernel_wall = 0.0
@@ -744,6 +912,7 @@ class NeuralRuntime:
                 sim_s,
                 (float(self._brain.sim_ms) - self._trial_sim_origin_ms) / 1000.0,
             )
+            step_record["feedback"] = copy.deepcopy(feedback)
             if self._pulse_until_ms is not None and float(self._brain.sim_ms) >= self._pulse_until_ms:
                 self._stimulus = self._pulse_restore or copy.deepcopy(DEFAULT_STIMULUS)
                 self._pulse_restore = None
@@ -755,13 +924,17 @@ class NeuralRuntime:
         self._sample_id += 1
         self._cumulative_spikes += int(counts_total.sum(dtype=np.int64))
         decoded = self._decoder.decode(counts_total, OBSERVATION_INTERVAL_MS / 1000.0)
-        body = self._advance_body(decoded["body_drive"])
+        applied_drive = ([0.0, 0.0] if self._experiment["enabled"] and self._experiment["motor_mode"] == "zero"
+                         else list(decoded["body_drive"]))
+        body = self._advance_body(applied_drive)
         sim_time_s = (float(self._brain.sim_ms) - self._trial_sim_origin_ms) / 1000.0
         activity = {"spikes_interval": int(counts_total.sum(dtype=np.int64)),
                     "active_neurons_interval": int(np.count_nonzero(counts_total)),
                     "cumulative_spikes": self._cumulative_spikes,
                     "kernel_wall_seconds": kernel_wall,
                     "readouts": decoded["readouts"]}
+        anatomy = (self._anatomy.summarize(counts_total, self._sample_id, self._trial_id, sim_time_s)
+                   if self._anatomy is not None else None)
         remaining = OBSERVATION_INTERVAL_MS / 1000.0 - (time.perf_counter() - interval_start)
         if remaining > 0:
             self._stop.wait(remaining)
@@ -773,6 +946,7 @@ class NeuralRuntime:
         sample = {
             "sample_id": self._sample_id,
             "trial_id": self._trial_id,
+            "experiment_id": self._experiment["id"] if self._experiment["enabled"] else None,
             "recorded_utc": utc_now(),
             "sim_time_s": sim_time_s,
             "spikes_interval": activity["spikes_interval"],
@@ -780,12 +954,17 @@ class NeuralRuntime:
             "readout_rates": {f"{item['type']}:{item['side']}": item["rate_hz_ema"] for item in decoded["readouts"]},
             "decoder": {"forward": decoded["forward"], "turn": decoded["turn"],
                         "body_drive": decoded["body_drive"]},
+            "feedback": feedback,
+            "motor_mode": self._experiment["motor_mode"] if self._experiment["enabled"] else "normal",
+            "motor_applied_drive": applied_drive,
             "stimulus": copy.deepcopy(applied_input_steps[-1]["stimulus"]),
             "stimulus_after_observation": copy.deepcopy(self._stimulus),
             "applied_input_steps": applied_input_steps,
             "body": {"connected": body["connected"], "heading_rad": body["heading_rad"],
                      "position_mm": body["position_mm"], "sequence": body["sequence"],
-                     "sim_time_s": body["sim_time_s"], "step_wall_seconds": body["step_wall_seconds"]},
+                     "sim_time_s": body["sim_time_s"], "step_wall_seconds": body["step_wall_seconds"],
+                     "tilt_rad": self._body_tilt(),
+                     "height_mm": (self._body_state or {}).get("observability", {}).get("body_height_mm")},
             "timing": {"kernel_wall_seconds": kernel_wall,
                        "observation_wall_seconds": interval_wall},
             "resource": resource,
@@ -793,16 +972,24 @@ class NeuralRuntime:
         }
         self._history.append(sample)
         self._record_sample(sample)
+        if self._experiment["enabled"]:
+            self._experiment["observation_index"] += 1
         preview = self._preview(last_luminance)
         preview["applied_stimulus"] = copy.deepcopy(applied_input_steps[-1]["stimulus"])
         preview["end_sim_time_s"] = applied_input_steps[-1]["end_sim_time_s"]
         with self._lock:
+            self._anatomy_activity = anatomy
             self._state.update(sim_time_s=sim_time_s, active_wall_s=active_wall,
                                real_time_factor=sim_time_s / active_wall if active_wall > 0 else 0.0,
                                sample_id=self._sample_id, stimulus=copy.deepcopy(self._stimulus),
                                sensory_preview=preview, activity=activity,
                                decoder=decoded, body=body, resource=resource,
+                               experiment=copy.deepcopy(self._experiment), motor_applied_drive=applied_drive,
                                last_applied_input_steps=applied_input_steps)
+
+    def _body_tilt(self) -> float | None:
+        value = (self._body_state or {}).get("observability", {}).get("body_tilt_deg")
+        return math.radians(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
     def _advance_body(self, drive: list[float]) -> dict[str, Any]:
         with self._lock:
@@ -840,7 +1027,9 @@ class NeuralRuntime:
                     "source_hashes": self._source_hashes,
                     "stimulus_at_start": self._stimulus, "neural_step_ms": NEURAL_STEP_MS,
                     "observation_interval_ms": OBSERVATION_INTERVAL_MS,
-                    "decoder": self.get_info()["decoder"], "max_samples": MAX_RECORD_SAMPLES}
+                    "decoder": self.get_info()["decoder"], "max_samples": MAX_RECORD_SAMPLES,
+                    "experiment": copy.deepcopy(self._experiment),
+                    "replay_headings": list(self._replay_headings)}
         (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         self._record_handle = (run_dir / "samples.jsonl").open("x", encoding="utf-8", buffering=1)
         self._record_run_dir = run_dir

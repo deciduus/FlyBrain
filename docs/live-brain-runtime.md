@@ -95,6 +95,66 @@ Commands use `POST /api/action` with JSON:
 
 Numeric values must be finite and within documented bounds; unknown fields and stimulus types are rejected. Pulse duration is 5 to 10,000 ms on the fixed 5 ms input grid. An action waiting in the bounded queue is cancelled if its request timeout elapses. An action that has already begun gets a bounded cleanup grace period and returns its completed state when possible; a cleanup timeout tells the caller to refresh state before retrying. The server binds only to loopback, checks `Host` and `Origin`, limits request and proxied-frame sizes, and uses bounded command/history/recording structures.
 
+## Anatomical observer
+
+The observatory joins exact graph indices to the official MaleCNS soma table.
+139,662 cells have positions; 27,038 remain unplaced. The 3D panel uses measured
+raw coordinates and shows simulated spike counts from the same 20 ms observation.
+Source cell categories are filters, not precise neuropil boundaries. It does not
+project the CNS into the separate FlyGym body. See the [data audit](anatomy-data-audit.md).
+
+Generate the static, hashed assets in the isolated brain environment:
+
+```powershell
+.\.runtime\brain\venv\Scripts\python.exe scripts/export_anatomy.py
+```
+
+`GET /api/anatomy/manifest` describes the positions, mapping, categories, and
+coverage. `GET /api/anatomy/assets/<filename>` serves only the declared static
+files. `GET /api/anatomy/activity` returns exact sparse graph indices and spike
+counts, category totals, placement totals, conservation checks, sample/trial IDs,
+and runtime pause/step state. The service verifies that the exported graph and
+annotation hashes match its loaded sources. Missing anatomy is explicitly
+unavailable and does not substitute inferred positions.
+
+The browser uploads static geometry once. Highlight persistence is a display
+effect over newer simulation samples; paused, stale, or unavailable samples clear
+transient highlights. Counters describe the last stated observation.
+
+## Bounded orientation experiments
+
+After connecting the body and resetting, `experiment_config` declares the
+feedback mode (`live`, `fixed`, or `replay`) and motor mode (`normal` or `zero`).
+It returns an experiment ID. Configuration is allowed only on a freshly reset,
+paused model before recording starts.
+
+```json
+{"action":"experiment_config","config":{"feedback_mode":"live","motor_mode":"normal"}}
+{"action":"step","observations":10,"experiment_id":"ID from configuration"}
+```
+
+Each step returns one raw `step_samples` entry per completed 20 ms observation.
+The model remains paused between requests. `last_step` retains requested and
+completed counts, sample IDs, and failures so a partial request can be audited.
+Pause aborts the experiment and releases the body lease; Reset clears experiment
+state. Manual controls remain available to stop a run, and the runner then records
+the interruption. A replay supplies one finite heading per observation, with a
+maximum of 1,000 headings. Its four 5 ms inputs use the same heading. Zero motor
+mode records the original decoder output while applying `[0,0]` to the body.
+
+The runner saves each condition and all action acknowledgements under a unique
+`outputs/orientation-bench` directory. Run the short infrastructure protocol before
+the predeclared reference:
+
+```powershell
+.\.runtime\brain\venv\Scripts\python.exe scripts/run_orientation_bench.py --plan benchmarks/orientation-smoke.json
+.\.runtime\brain\venv\Scripts\python.exe scripts/run_orientation_bench.py --plan benchmarks/orientation-reference.json
+```
+
+Only one runner or manual operator should control a connected experiment at a
+time. The browser can observe it without changing its inputs. These trials keep
+all neural dynamics and readout parameters fixed; they do not introduce learning.
+
 ## Recording and measured smoke results
 
 Recording creates a unique folder under `outputs/brain-runs`. `manifest.json` stores source and kernel hashes plus fixed decoder equations. `samples.jsonl` records every completed 20 ms sample with all four exact applied-input hashes and stimulus transitions, readout rates, decoded drive, acknowledged body time/sequence/pose, neural/body wall time, process resource sample, and source hashes. `report.json` is written when recording stops. One run is bounded to 1,000,000 samples; ordinary minute-scale manual runs are not subject to a short trial cap.

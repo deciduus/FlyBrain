@@ -60,13 +60,15 @@
 
   function updateControlAvailability(value) {
     const available = ready(value) && !actionPending;
-    els.play.disabled = !available || !value.paused;
-    els.pause.disabled = !available || value.paused;
+    const bench = Boolean(value && value.experiment && value.experiment.enabled);
+    els.play.disabled = !available || !value.paused || bench;
+    els.pause.disabled = !available || (value.paused && !bench);
+    els.pause.textContent = bench ? 'Stop experiment' : 'Pause';
     els.reset.disabled = !available;
-    els.slider.disabled = !available;
-    Array.from(els.presets.querySelectorAll('button')).forEach((button) => { button.disabled = !available; });
+    els.slider.disabled = !available || bench;
+    Array.from(els.presets.querySelectorAll('button')).forEach((button) => { button.disabled = !available || bench; });
     const body = value && value.body;
-    els.bodyConnect.disabled = !available || !body;
+    els.bodyConnect.disabled = !available || !body || bench;
   }
 
   function renderPresets(current) {
@@ -179,7 +181,9 @@
     const sampleId = Number.isSafeInteger(value.sample_id) ? value.sample_id : null;
     if (!value.paused && sampleId !== null && sampleId !== lastSampleId) { lastSampleId = sampleId; lastSampleAt = now; }
     const stale = !value.paused && lastSampleAt && now - lastSampleAt > STALE_MS;
-    setConnection(stale ? 'stalled' : (value.paused ? 'paused' : 'ready'), stale ? 'Simulation samples have stopped advancing' : (value.paused ? 'Brain paused' : 'Brain running'));
+    const bench = Boolean(value.experiment && value.experiment.enabled);
+    const runLabel = bench ? (value.stepping ? 'Experiment advancing' : 'Experiment between steps') : (value.paused ? 'Brain paused' : 'Brain running');
+    setConnection(stale ? 'stalled' : (value.paused && !value.stepping ? 'paused' : 'ready'), stale ? 'Simulation samples have stopped advancing' : runLabel);
     const source = value.source || {};
     setText(els.neuronCount, Number.isFinite(source.neurons) ? source.neurons.toLocaleString() : '166,700');
     setText(els.active, number(value.activity && value.activity.active_neurons_interval, ''));
