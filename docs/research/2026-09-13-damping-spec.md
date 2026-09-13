@@ -183,3 +183,17 @@ cell delivers 54 percent of its weight into a second synaptic variable with a
 400 ms time constant; local neurons and all other targets keep the 5 ms
 variable, as measured. Implemented in the damped kernel as term 4; with
 fraction 0 the kernel is unchanged (parity test).
+
+## Resting drive declaration, September 13, 2026
+
+Written before the run. The proxy has had no input at rest, so its only
+resting state is exact silence, which no recording supports (targets in
+docs/research/2026-09-13-whole-brain-targets.md: PN 3 to 5 Hz, MBON-gamma1pedc
+5 to 10 Hz, KC about 0). Olfactory receptor neurons fire spontaneously;
+Bhandawat and Wilson 2007 Figure 2b and 2c show about 5 to 10 Hz before
+odor onset (graphical). Declared: every antennal ORN receives a constant
+current whose isolated-cell rate is drawn once, uniformly between 5 and
+10 Hz, seed 0. The draw desynchronizes the cells; it is not a noise model.
+Per-receptor spontaneous rates (Hallem and Carlson 2006) are unresolved
+and would replace the uniform draw when obtained. Other sensory classes
+keep zero drive until their spontaneous rates are sourced.

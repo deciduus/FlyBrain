@@ -27,6 +27,35 @@ from flybrain.odor_world import ReceptorIndex, pulse_current_series
 from scripts.probe_cue_ignition import windows
 
 
+def current_for_isolated_rate(rate_hz: float) -> float:
+    """Inverse of isolated_rate_hz for rate_hz > 0."""
+    import math
+    interval = 1000.0 / rate_hz - 2.2
+    ratio = math.exp(interval / 20.0)
+    return 7.0 * ratio / (ratio - 1.0)
+
+
+def background_currents(plan: dict, n: int, types: np.ndarray, classes: np.ndarray, receptors) -> tuple[np.ndarray, dict]:
+    """Declared spontaneous sensory drive: every antennal ORN gets a constant current whose isolated-cell
+    rate is drawn uniformly from [low, high] Hz with a fixed seed (cells desynchronize through their
+    different rates). Returns the vector and a record."""
+    spec = plan.get("background_orn_rate_hz")
+    vector = np.zeros(n, dtype=np.float32)
+    if spec is None:
+        return vector, None
+    low, high, seed = float(spec["low"]), float(spec["high"]), int(spec.get("seed", 0))
+    if not 0 < low <= high <= 200:
+        raise ValueError("background rates must satisfy 0 < low <= high <= 200 Hz")
+    antennal = np.zeros(n, dtype=bool)
+    for name in receptors.types:
+        antennal |= (types == name)
+    cells = np.flatnonzero(antennal & (classes == "olfactory"))
+    rates = np.random.default_rng(seed).uniform(low, high, size=len(cells))
+    vector[cells] = np.asarray([current_for_isolated_rate(r) for r in rates], dtype=np.float32)
+    return vector, {"cells": int(len(cells)), "low_hz": low, "high_hz": high, "seed": seed,
+                    "mean_current": float(vector[cells].mean())}
+
+
 def isolated_rate_hz(current: float) -> float:
     """Firing rate of one isolated model cell under constant current (>7)."""
     if current <= 7.0:
@@ -299,6 +328,7 @@ def run(plan_path: Path, output: Path) -> dict:
         raise ValueError("Expected one left and one right cell per readout type")
     selected = np.concatenate((kc, np.asarray(list(readouts.values()), dtype=np.int64))).astype(np.int64)
     readout_cols = {name: len(kc) + i for i, name in enumerate(readouts)}
+    background, background_record = background_currents(plan, n, types, classes, receptors) if receptors is not None else (np.zeros(n, dtype=np.float32), None)
     conditions = [{"name": "silence", "orn_type": None, "scale": 1.0}]
     for scale in scales:
         tag = "" if scale == 1.0 else f"@w{scale:g}"
@@ -310,6 +340,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
               "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
               "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
+              "background": background_record,
               "edge_rule": edge_rule, "edge_rule_replacement_weight": replacement_weight, "zeroed_edges": int(len(zero_edges)),
               "eln_to_eln_weight": eln_eln_weight, "eln_to_eln_edges": int(len(eln_eln_edges)),
               "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
@@ -364,6 +395,8 @@ def run(plan_path: Path, output: Path) -> dict:
         wall = 0.0
         for row, code in enumerate(codes):
             drive = series[row] if series is not None else currents[int(code)]
+            if background_record is not None:
+                drive = np.ascontiguousarray(drive + background, dtype=np.float32)
             if damping is None:
                 observed, elapsed = step_with_current(model, drive, dt)
             else:
