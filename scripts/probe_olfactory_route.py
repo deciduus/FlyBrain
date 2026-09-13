@@ -123,6 +123,24 @@ def modulator_edges(root: Path, ids: np.ndarray, ptr: np.ndarray) -> np.ndarray:
     return np.flatnonzero(modulator[sources])
 
 
+def adaptation_by_class(root: Path, ids: np.ndarray, classes: np.ndarray, table: dict) -> np.ndarray:
+    """Per-neuron adaptation increments from a declared class table.
+
+    Keys: eln (class ALLN with consensus acetylcholine), alln_other (other class
+    ALLN cells), default (every other neuron). Each value is a measured or
+    lower-bound increment declared in the plan.
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    values = np.full(len(ids), float(table.get("default", 0.0)), dtype=np.float32)
+    alln = classes == "ALLN"
+    eln = alln & (consensus == "acetylcholine")
+    values[alln & ~eln] = float(table.get("alln_other", table.get("default", 0.0)))
+    values[eln] = float(table.get("eln", table.get("default", 0.0)))
+    return values
+
+
 def slow_inhibition_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from consensus-GABA cells onto class ALPN cells (the GABA-B share is measured on PNs)."""
     import pyarrow.feather as feather
@@ -336,6 +354,8 @@ def run(plan_path: Path, output: Path) -> dict:
             damping.set_gap_junctions(*gap_arrays)
         if damping is not None and len(slow_edges):
             damping.set_slow_inhibition(slow_edges, float(slow_plan["fraction"]), float(slow_plan["tau_ms"]))
+        if damping is not None and plan.get("adaptation_by_class") is not None:
+            damping.set_adaptation_per_cell(adaptation_by_class(ROOT, ids, classes, plan["adaptation_by_class"]))
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)

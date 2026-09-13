@@ -1,0 +1,58 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "Gap-only configuration with adaptation applied only where an intrinsic measurement exists: eLNs (Huang 2010 burst-then-sparse, b 0.5), other antennal-lobe local neurons (Chou 2010 Fig. 5d population 25 to 10 Hz, b 0.15), and none elsewhere (projection neuron transients are synaptic per Bhandawat 2007 and Nagel 2014; no intrinsic measurement in hand for PNs, KCs or MBONs). Do the driven projection neurons reach measured rates, do Kenyon cells respond sparsely, does the graph settle?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; eLN-to-PN and eLN-to-eLN chemical/spikelet weight 0; gap coupling 0.012/0.006/0.025 kept. Adaptation: tau 1400 ms, b 0.5, universal; no depression. Subthreshold coupling per connected pair: PN receives 0.012*(v_eLN - v_PN) (Yaksi 2010 Fig. 4C), eLN receives 0.006*(v_PN - v_eLN) (Fig. 4F cadmium-insensitive residual, graphical), eLN pairs 0.025 both ways (Huang 2010 Fig. 4D). Input: flybrain.odor_world.pulse_current_series, onset 500 ms, duration 1000 ms, peak 68 Hz, both sides; palp types skipped by the receptor index. Slow inhibition: edges from consensus-GABA cells onto class ALPN cells route 0.54 of their weight through a 400 ms variable (Wilson and Laurent 2005: picrotoxin blocks 46 percent of the GABA response in PNs, CGP54626 the rest; Fig. 2C3 CGP-sensitive component peaks about 400 ms after the picrotoxin-sensitive one and lasts about 1 s, graphical). Modulator rule: outgoing edges of consensus dopamine, octopamine and serotonin cells set to zero fast weight.",
+  "source_basis": "Yaksi & Wilson 2010 doi:10.1016/j.neuron.2010.08.041 Fig. 4C; Huang et al. 2010 doi:10.1016/j.neuron.2010.08.025 Fig. 4D and 4F (user-supplied PDF, figure inspected); Seki et al. 2010 Table 1. Peak per unit weight in this proxy is 0.157 mV. Coupling ratio c enters the membrane equation as current c*(v_partner - v_self); for small c this equals g_gap/g_leak. Adaptation constants from a two-feature grid fit of one isolated model cell at 65 Hz initial rate to Huang 2010 Fig. 1A/1C (graphical: about 10 spikes in the first 150 ms, about 7 Hz in the last 200 ms of a 1 s step): tau 1400 ms, b 0.5 gives 8 spikes and 10 Hz. Applied to every neuron. Transduction constants and their sources are in benchmarks/odor-world.json. Wilson and Laurent 2005 J Neurosci doi:10.1523/JNEUROSCI.2070-05.2005 (PMC full text and Figure 2 image inspected). Modulator basis: dopamine acts on KC-to-MBON signaling through Dop1R1/Dop2R G-protein pathways with cAMP and ER-calcium dynamics (Handler 2019 doi:10.1016/j.cell.2019.05.040); DAN activation alone changes KC-MBON efficacy over seconds (Cohn 2015 doi:10.1016/j.cell.2015.11.019); no fast DAN-evoked EPSP at MBONs is reported in these recordings. Modulator cells carry about 1 percent of total absolute weight in the graph. Spikelet correction: a 1.5 ms, 50 mV presynaptic spike through coupling ratio 0.012 into a 20 ms membrane contributes about 0.05 mV; the measured spike-triggered averages of 0.5 to 1.2 mV (Huang 2010 Fig. 4F) begin before the spike and are carried by the graded coupling already modeled. Adding them as separate 0.6 and 0.8 mV kicks double-counted the coupling; in the onset cascade those kicks supplied 1.0 million of 1.3 million positive drive units onto non-driven projection neurons in 200 ms.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "driven-glomerulus PNs fire tens to 100+ Hz through the odor (universal b 0.5 capped every cell near 10 Hz)",
+    "Kenyon cell responders return to a few percent; whether the graph settles without adaptation outside the lobe is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": {
+    "name": "eln_to_pn_electrical",
+    "weight": 0.0
+  },
+  "damping": {
+    "depress_factor": 1.0,
+    "tau_rec_ms": 1006.0,
+    "adapt_b": 0.5,
+    "tau_adapt_ms": 1400.0
+  },
+  "eln_to_eln_weight": 0.0,
+  "gap_coupling": {
+    "eln_to_pn": 0.012,
+    "pn_to_eln": 0.006,
+    "eln_to_eln": 0.025
+  },
+  "input_model": "orn_transduction",
+  "peak_rate_hz": 68.0,
+  "slow_inhibition": {
+    "fraction": 0.54,
+    "tau_ms": 400.0
+  },
+  "modulator_fast_weight_zero": true,
+  "adaptation_by_class": {
+    "eln": 0.5,
+    "alln_other": 0.15,
+    "default": 0.0
+  }
+}

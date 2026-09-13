@@ -61,7 +61,7 @@ _DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": n
 # Gap-junction declaration arrays have variable length (one entry per coupled cell or pair).
 _DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32, "slow_flag": np.uint8}
 _DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges",
-                       "slow_edges", "slow_fraction", "tau_slow_ms"}
+                       "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -155,6 +155,9 @@ def _capture_damping(damping: Any, brain: Any, kernel_binary: str | os.PathLike[
         if value.dtype != dtype or value.ndim != 1:
             raise ValueError(f"damping.{name} has an unexpected dtype or shape")
         arrays[f"damping.{name}"] = np.ascontiguousarray(value).copy()
+    per_cell = damping.adapt_b_cell
+    arrays["damping.adapt_b_cell"] = (np.zeros(int(brain.n), dtype=np.float32) if per_cell is None
+                                      else np.ascontiguousarray(per_cell, dtype=np.float32).copy())
     metadata = {
         "parameters": damping.parameters(),
         "neuron_count": int(brain.n),
@@ -169,7 +172,14 @@ def _validate_damping_arrays(arrays: dict[str, np.ndarray], metadata: dict[str, 
     if not isinstance(parameters, dict) or set(parameters) != _DAMPING_PARAMETERS:
         raise ValueError("damping parameters are incomplete")
     for name, value in parameters.items():
+        if name == "adapt_per_cell":
+            if not isinstance(value, bool):
+                raise ValueError("damping parameter adapt_per_cell must be boolean")
+            continue
         _finite_scalar(value, f"damping parameter {name}")
+    per_cell = arrays.get("damping.adapt_b_cell")
+    if per_cell is None or per_cell.dtype != np.float32 or per_cell.shape != (n,) or not np.isfinite(per_cell).all() or np.any(per_cell < 0):
+        raise ValueError("damping per-cell adaptation array is missing or malformed")
     if metadata.get("neuron_count") != n:
         raise ValueError("damping neuron count does not match the brain")
     for name, dtype in _DAMPING_ARRAYS.items():
@@ -731,6 +741,8 @@ def load_organism_checkpoint(
                 getattr(damping, name)[:] = arrays[f"damping.{name}"]
             for name in _DAMPING_GAP_ARRAYS:
                 setattr(damping, name, np.ascontiguousarray(arrays[f"damping.{name}"]).copy())
+            if sections["damping"]["parameters"]["adapt_per_cell"]:
+                damping.adapt_b_cell = np.ascontiguousarray(arrays["damping.adapt_b_cell"]).copy()
             damping.slow_fraction = float(sections["damping"]["parameters"]["slow_fraction"])
             damping.tau_slow_ms = float(sections["damping"]["parameters"]["tau_slow_ms"])
             restored.append("damping")

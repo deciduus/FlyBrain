@@ -42,7 +42,7 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
     function = library.neural_advance_damped
     function.argtypes = ([ctypes.c_int] + [ctypes.c_void_p] * 11 + [ctypes.c_int, ctypes.c_float] +
                          [ctypes.c_void_p] * 5 + [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
-                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
                                                   ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p])
@@ -82,7 +82,19 @@ class Damping:
         self.slow_fraction = 0.0
         self.tau_slow_ms = 400.0
         self.g2 = np.zeros(n, dtype=np.float32)
+        self.adapt_b_cell = None  # optional per-neuron increment (float32, n); None means the scalar adapt_b
         self.kernel = load_kernel()
+
+    def set_adaptation_per_cell(self, increments: np.ndarray) -> dict[str, float]:
+        """Per-neuron adaptation increments (declared per measured cell class); overrides the scalar."""
+        values = np.ascontiguousarray(np.asarray(increments, dtype=np.float32))
+        if values.shape != (int(self.brain.n),) or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1e3):
+            raise ValueError("per-cell increments must be a finite nonnegative float32 vector over all neurons")
+        if self.tau_adapt_ms == 20.0:
+            raise ValueError("tau_adapt_ms must differ from the 20 ms membrane time constant")
+        self.adapt_b_cell = values
+        return {"cells_with_adaptation": int((values > 0).sum()), "max_increment": float(values.max()),
+                "mean_increment": float(values.mean())}
 
     def set_slow_inhibition(self, edge_indices: np.ndarray, fraction: float, tau_ms: float) -> dict[str, float]:
         """Route a fraction of the flagged edges' (negative) weight through a slow synaptic variable.
@@ -137,7 +149,8 @@ class Damping:
         return {"depress_factor": self.depress_factor, "tau_rec_ms": self.tau_rec_ms,
                 "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms,
                 "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post)),
-                "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms}
+                "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms,
+                "adapt_per_cell": self.adapt_b_cell is not None}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -161,6 +174,7 @@ class Damping:
                     *[value.ctypes.data for value in (brain.counts, brain.active, brain.active_flag, brain.nactive, brain.last)],
                     self.resource.ctypes.data, self.resource_time.ctypes.data, self.depress_factor, self.tau_rec_ms,
                     self.adapt.ctypes.data, self.adapt_b, self.tau_adapt_ms,
+                    None if self.adapt_b_cell is None else self.adapt_b_cell.ctypes.data,
                     int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
                     self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data,
                     self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data)

@@ -23,11 +23,12 @@ extern "C" void neural_advance_damped(
  int32_t* queue,int32_t* queue_count,int64_t* clock,int steps,float dt,int32_t* counts,
  int32_t* active,uint8_t* flags,int32_t* nactive,int64_t* last,
  float* resource,int64_t* resource_time,float depress_factor,float tau_rec,
- float* adapt,float adapt_b,float tau_adapt,
+ float* adapt,float adapt_b,float tau_adapt,const float* adapt_b_cell,
  int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
  const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
- const bool adapting=adapt_b!=0.f,slow=slow_fraction>0.f;
+ // adapt_b is the global increment; adapt_b_cell (may be null) overrides it per neuron.
+ const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f;
  float av[1024],ag[1024],aw[1024],as[1024];
  for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aw[i]=adapting?std::exp(-dt*i/tau_adapt):1.f;as[i]=slow?std::exp(-dt*i/tau_slow):1.f;}
  const float cs=slow?tau_slow/(20.f-tau_slow):0.f;
@@ -93,7 +94,7 @@ extern "C" void neural_advance_damped(
    queue_count[slot]=0;
    for(int q=0;q<queue_count[future];q++){
      const int i=queue[future*n+q];v[i]=-52.f;g[i]=0.f;if(slow)g2[i]=0.f;refractory[i]=rfc;
-     if(adapting)adapt[i]+=adapt_b;
+     if(adapting)adapt[i]+=adapt_b_cell?adapt_b_cell[i]:adapt_b;
    }
  }
  for(int i=0;i<n;i++)evolve(i,*clock-1,drive[i]+gap_current[i]);

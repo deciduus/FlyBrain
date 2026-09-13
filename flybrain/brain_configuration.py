@@ -22,10 +22,10 @@ from flybrain.damped import Damping
 
 
 def _rules():
-    from scripts.probe_olfactory_route import (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges,
+    from scripts.probe_olfactory_route import (adaptation_by_class, electrical_eln_to_eln_edges, electrical_eln_to_pn_edges,
                                                gap_junction_pairs, load_annotations, modulator_edges, slow_inhibition_edges)
     return (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges, gap_junction_pairs, load_annotations,
-            slow_inhibition_edges, modulator_edges)
+            slow_inhibition_edges, modulator_edges, adaptation_by_class)
 
 
 def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple[Damping, dict[str, Any]]:
@@ -36,7 +36,7 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
     ``source`` and weight scales other than 1.0 are rejected here on purpose: the
     declared configuration uses neither.
     """
-    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule = _rules()
+    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule, adapt_rule = _rules()
     if plan.get("sign_variant", "source") != "source" or list(plan.get("weight_scales", [1.0])) != [1.0]:
         raise ValueError("configure_brain supports only source signs and weight scale 1.0")
     if plan.get("damping") is None:
@@ -71,6 +71,8 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         edges = slow_rule(ROOT, ids, ptr, post, classes)
         record["slow_inhibition"] = damping.set_slow_inhibition(edges, float(plan["slow_inhibition"]["fraction"]),
                                                                 float(plan["slow_inhibition"]["tau_ms"]))
+    if plan.get("adaptation_by_class") is not None:
+        record["adaptation_by_class"] = damping.set_adaptation_per_cell(adapt_rule(ROOT, ids, classes, plan["adaptation_by_class"]))
     record["damping"] = damping.parameters()
     return damping, record
 
