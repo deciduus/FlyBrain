@@ -1,0 +1,40 @@
+# Reuse sweep: two fly-brain demos
+
+**Date:** 2026-09-13
+
+**Scope:** Read-only inspection of the public repositories, README/specification, licenses, and small controller/brain source files. No installation, execution, benchmark rerun, or model/weight download was done. The links below point to the inspected `main` snapshot; no commit SHA was recorded in this short sweep.
+
+## Findings
+
+| Project | What is actually present | Learning/memory status | Reuse boundary and terms |
+|---|---|---|---|
+| [blendi-remade/fly-brain-minecraft](https://github.com/blendi-remade/fly-brain-minecraft) | A Java event-driven LIF network built from a Male CNS derivative, with a Minecraft `SensoryFrame` -> encoder -> neural input -> [MotorDecoder](https://raw.githubusercontent.com/blendi-remade/fly-brain-minecraft/main/src/main/java/com/fruitfly/brain/MotorDecoder.java) path. The repository documents 176,422 neurons and 6.29M retained connections from `male-cns:v1.0`. `LifNetwork` is a fixed graph with membrane, synaptic decay, refractory state, delayed delivery, Poisson sensory drives, and reset; it has no weight update or plasticity path. | Fixed parameters and fixed graph. Persistent state is membrane/refractory/delay activity during a run; `reset()` clears it. No demonstrated associative learning, synaptic plasticity, or retained memory. | The [MIT code license](https://github.com/blendi-remade/fly-brain-minecraft/blob/main/LICENSE) and the bundled connectome derivative's [CC BY 4.0 provenance](https://github.com/blendi-remade/fly-brain-minecraft/blob/main/PROVENANCE.md) are separate. The derivative applies thresholding, reindexing, quantization, and transmitter/sign mapping, so it is not an untouched source connectome. Reuse the interface and test ideas first; preserve attribution and indicate changes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which does not impose a share-alike condition. |
+| [snedea/flybrain](https://github.com/snedea/flybrain) | A browser/Web Worker LIF implementation that loads a FlyWire-derived binary (`connectome.bin.gz`) and metadata. The [worker bridge](https://raw.githubusercontent.com/snedea/flybrain/main/js/brain-worker-bridge.js) reports the graph counts, translates UI stimuli into named groups, aggregates spikes, and then **synthesizes** VNC motor outputs from brain-group activity. The fallback [connectome.js](https://raw.githubusercontent.com/snedea/flybrain/main/js/connectome.js) is a much smaller weighted-group propagation engine. The body is a canvas/UI simulation. | No learned parameter update was found. `BRAIN.drives` are hand-coded floats with decay/growth and random curiosity; the main app has timed behavior states and cooldowns. The worker bridge adds engineered gains, motor proxies, random steering jitter, and a virtual VNC because the cited FlyWire brain data does not supply the VNC. `SPEC.md` labels learning/memory a future stretch goal, not a v0.1 capability. | The repository states [MIT code licensing](https://github.com/snedea/flybrain/blob/main/license.md). The binary's [README provenance](https://github.com/snedea/flybrain/blob/main/readme.md) points to FlyWire FAFB v783; code terms and the underlying connectome/data/visual assets must be reviewed separately before redistribution. No separate pretrained-weight license was established here. |
+
+## Project 1: what is worth borrowing
+
+The Minecraft project is the more reusable systems reference for the current FlyBrain branch. Its [README](https://github.com/blendi-remade/fly-brain-minecraft#architecture) makes the layer boundary explicit: game sensors produce a structured frame, encoders target named sensory populations, the neural network advances at a declared tick, and a decoder emits a bounded motor command. The small [LifNetwork implementation](https://raw.githubusercontent.com/blendi-remade/fly-brain-minecraft/main/src/main/java/com/fruitfly/brain/LifNetwork.java) is useful as a checklist for delay indexing, refractory behavior, finite-state reset, and deterministic toy-graph tests. Its motor priority ladder is an engineering decoder around neural population activity, not evidence that the connectome itself specifies Minecraft actions.
+
+For this project, borrow the explicit sensor/encoder/decoder contracts, provenance manifest, and reset/delay tests. Keep the existing FlyGym body and measured action interface at the boundary. Do not import its Minecraft reflex layer as a biological controller, or describe its fixed gains and Poisson rates as learned or naturally calibrated. The repository reports Java 21/Fabric and a CPU-oriented benchmark claim (25–60 ms for a 50 ms tick on a 32-core host with eight workers); this audit did not verify those timings and found no GPU requirement in the inspected README.
+
+## Project 2: what is worth borrowing
+
+The browser project is useful as a lightweight visualization and interface reference. Its [HTML entry point](https://raw.githubusercontent.com/snedea/flybrain/main/index.html) exposes sensory tools (feed, touch, air, light, temperature) and a connectome/activity view. The [worker bridge](https://raw.githubusercontent.com/snedea/flybrain/main/js/brain-worker-bridge.js#L233-L331) has a readable seam between named brain-group activity and motor outputs, which could inform a future FlyBrain adapter if every synthetic step is labeled as such. The [SPEC](https://github.com/snedea/flybrain/blob/main/SPEC.md) is a design document: it describes roughly 50–80 functional groups, internal drives, and a behavior state machine, while listing learning/memory as future work.
+
+The source makes the limits concrete. The fallback [group engine](https://raw.githubusercontent.com/snedea/flybrain/main/js/connectome.js#L121-L190) injects hand-authored sensory signals, drive updates, tonic central activity, and random curiosity. The bridge synthesizes wing/leg outputs, adds random jitter, and uses a virtual VNC. Therefore a visible “fly” response can demonstrate an integrated browser demo, but it does not by itself demonstrate an anatomically complete brain-to-body policy, plastic memory, flight dynamics, or biological validation. The README's vanilla-JS/canvas/Web Worker design reports no CPU/GPU benchmark; the project should be treated as a browser reference, not a tested performance baseline.
+
+## Reuse decisions for current FlyBrain
+
+1. **Adopt the boundary pattern:** record sensor frame, named neural input, graph state, decoder output, body command, and reset/provenance metadata as separate fields. This is compatible with the current external neural-step bridge and makes scripted or fallback outputs auditable.
+2. **Adopt the test pattern:** use a small graph to verify sign, delay, refractory protection, determinism, and reset before loading a large graph. Treat any population-to-joint mapping as an explicit adapter with its own ablation.
+3. **Use visualization ideas selectively:** sensory controls, activity traces, and a connectome loading status can improve observability, but canvas behavior, drive bars, and timed state machines are UI/behavior scaffolding rather than proof of learning.
+4. **Keep data and code accounting separate:** MIT code does not automatically license Male CNS or FlyWire-derived data, binaries, meshes, or future weights. Record the exact source snapshot and asset terms before redistribution or commercial packaging.
+
+Neither project supplies evidence here for learned behavior, persistent synaptic memory, realistic flight forces, or a validated natural action decoder. Repository claims and design specifications are leads for experiments; they are not results from the current FlyBrain body.
+
+**Data-term follow-up, September 13:** the [official FlyWire guidelines](https://home.flywire.ai/guidelines)
+explicitly identify public v783 data as CC BY-NC 4.0. This applies to the source
+dataset used by `snedea/flybrain`; its MIT code notice does not remove that
+noncommercial condition. A current MaleCNS-derived implementation and a
+FlyWire-derived implementation therefore have materially different data-reuse
+boundaries despite both displaying flies.

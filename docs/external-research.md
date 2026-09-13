@@ -4,6 +4,8 @@
 
 **September 13 follow-up:** the [brain-first shortlist](research/brain-first-shortlist.md) and its category ledgers supersede adoption priorities in this initial sweep. They include current engine revisions, the original viral-post clarifications, and the EvoOrganismMod comparison.
 
+**Latest repository review:** the [September 13 reuse sweep](research/2026-09-13-reuse-sweep.md) reviews all ten additional user-supplied leads, including executable plasticity, authored behavior fallbacks, circuit tools, and separate code/data terms. Its next-step priorities incorporate the completed paired orientation experiment.
+
 **Scope:** A bounded source sweep for reusable experiment infrastructure and biomimetic controller ideas. Repository READMEs and available license files were checked where linked below. No package was installed, no large weight or dataset was downloaded, and no benchmark was run. Exact repository snapshots, bundled asset terms, and target hardware requirements remain to be checked before adoption.
 
 The active branch investigates biologically grounded control. The current FlyGym/MuJoCo prototype is a native physics and rendering baseline with a designed turning controller and recorded stepping template. It contains no connectome or learning loop. The future Ergod machine's approximately 8 GB VRAM, low CPU load, and spare GPU capacity are design constraints; this sweep did not establish that a candidate meets them.
