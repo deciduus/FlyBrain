@@ -2,11 +2,13 @@
 
 Planning note, September 12, 2026. The steps below are proposed experiments; they are not implemented capabilities.
 
+The current [branch map](research-branches.md) documents three directions: grounded biomimetic control (active), transfer to software tools (later), and an exploratory alien-scientist/space-chemist direction (later). The active [controller research protocol](controller-research.md) begins with causal interventions on the inherited corrective mechanism, followed by a biologically grounded proprioceptive predictor and a testable active-inference candidate. This note retains the broader candidate inventory; it is not a required sequence of features.
+
 ## Direction: natural capability first
 
 The user's central interest is biological realism in the mechanisms that produce capability, beyond a visually convincing fly or a repertoire of scripted movements. The current walking controller is supporting machinery. Its optimization makes experiments easier to interact with; it does not define the research goal.
 
-Maintain a natural-capability branch that investigates neural dynamics, sensing, bodily feedback, adaptation, and their interactions. Keep a separate exploratory transfer branch for using a resulting controller in a software-agent environment. The long-range idea is a non-LLM system capable of working through a harness such as Ergod or a coding-agent harness. That is a research ambition, not an inference from the connectome or an established capability of this prototype.
+Maintain a natural-capability branch that investigates neural dynamics, sensing, bodily feedback, adaptation, and their interactions. Keep a separate exploratory transfer branch for using a resulting controller in a software-agent environment. The long-range idea is a non-LLM system capable of working through a harness such as Ergod or a coding-agent harness. A third direction explores unfamiliar scientific hypotheses and novel engineering. These are research ambitions, not inferences from the connectome or established capabilities of this prototype.
 
 The immediate planning task is to identify a biologically supported mechanism and an experiment in which its dynamics can succeed or fail. Avoid treating additional hand-authored drives or behavioral routines as evidence that natural capability has emerged.
 
@@ -58,7 +60,7 @@ This table describes reusable pieces, not a commitment to complete a target-seek
 | A controller that learns | Train a small non-language network for target seeking or bounded gait correction | Improvement that persists on target placements or physical perturbations excluded from training |
 | Connectome experiment | Run the same task using a documented neural circuit from MaleCNS | Whether that circuit's structure contributes relative to matched alternatives |
 
-For a visible interactive feature, the sensory target is a useful next step. Begin with a clearly labeled synthetic odor gradient sampled at two antenna positions. This is an inexpensive controllable signal, not a claim that we have reproduced the fly's olfactory system. A simple steering rule establishes a baseline before adding training. Keep the same body, sensing interface, target placements, and trial limits when comparing controllers. For the user's question about embodiment, the perturbation-and-recovery experiment above is the more direct scientific test; it can use the same trial-recording infrastructure.
+For a later visible interactive feature, a sensory target remains an option: a clearly labeled synthetic odor gradient sampled at two antenna positions. This is an inexpensive controllable signal, not a claim that we have reproduced the fly's olfactory system. A simple steering rule would establish a baseline before adding training. Keep the same body, sensing interface, target placements, and trial limits when comparing controllers. The active controller branch instead starts with the [bodily perturbation and feedback protocol](controller-research.md).
 
 Record success rate, time to the target, path length, and falls across a small predetermined set of starting poses and target positions. A target behind the fly, a moved target, and an absent target help distinguish feedback from a memorized trajectory. Save controller version, seed, environment settings, and observations with each result.
 

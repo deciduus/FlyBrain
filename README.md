@@ -60,9 +60,15 @@ The first scene exposes locomotion cues and repeatable trials. Food placement, s
 
 Treat connectome-based behavior as a specific feature to investigate. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
-The research priority is a biologically grounded brain/controller coupled to sensing and a body. Walking is supporting machinery. The next scientific decision is which neural pathway and input/output experiment to investigate, including what is measured biology, assumed dynamics, inherited motor skill, and actual learning.
+The [research branch map](docs/research-branches.md) establishes three directions:
 
-See [next experiments](docs/next-experiments.md) for the brain-first direction, a minimal sensory/action harness, candidate circuit research, and connections to the earlier biomimicry inquiry. Transfer into a software-agent harness is an exploratory branch; no brain model or Ergod adapter has been implemented yet.
+1. **Grounded biomimetic controller: active.** Investigate neural dynamics, proprioception, bodily feedback, and learning. Causal reasoning and free-energy/active-inference models are research candidates. Begin by measuring the existing corrective mechanism under controlled interventions.
+2. **Transfer to software tools: documented for later.** Test whether a resulting controller can acquire or retain competence through a bounded agent harness, including possible Ergod integration.
+3. **Alien scientist / space chemist: exploratory.** Keep an imaginative research direction spanning astrobiology, biochemistry, materials, propulsion, and novel engineering, with explicit hypotheses and checkable calculations or experiments.
+
+The active [controller research protocol](docs/controller-research.md) separates our causal tests from causal reasoning by the controller, and specifies what an executable active-inference model would need. The current gait remains supporting machinery; no brain model or Ergod adapter is implemented.
+
+See [next experiments](docs/next-experiments.md) for the broader brain-first rationale, candidate circuits, and connections to the earlier biomimicry inquiry.
 
 ## Stack and remaining candidates
 
