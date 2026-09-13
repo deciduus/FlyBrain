@@ -23,7 +23,7 @@ class OdorConditioningLayoutTests(unittest.TestCase):
             self.assertEqual(layouts[name]["teacher"].sum(), 16)
         self.assertFalse(layouts["no_teacher_current"]["teacher"].any())
         self.assertTrue(layouts["forward"]["teacher"][onset:offset].any())
-        self.assertFalse(layouts["backward"]["teacher"][onset - 100:].any())
+        self.assertFalse(layouts["backward"]["teacher"][onset - 90:].any())  # last pulse ends 480 ms before onset
         self.assertFalse(layouts["unpaired"]["teacher"][:offset + 100].any())
 
     def test_pulse_outside_trial_is_rejected(self):
