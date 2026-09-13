@@ -100,3 +100,29 @@ eLN-to-inhibitory-LN transmission, which the same recordings found largely
 chemical, is unchanged. Stage 1 depression stays on. A no-depression control
 with the same edge rule separates the two changes. Calibration targets and
 their exclusion of any conditioning outcome are unchanged.
+
+## Stage 2 declaration, September 13, 2026: adaptation constants from Seki et al. 2010
+
+Written before the evaluation run. Source: Seki, Rybak, Wicher, Sachse and
+Hansson 2010, J Neurophysiol 104:1007-1019, doi:10.1152/jn.00087.2010,
+Table 1 (user-supplied PDF, not committed). "Spike adaptation" is the number
+of spikes in the first 500 ms after the first spike divided by the number in
+the first 1,000 ms under constant current: 60.5 percent (Krasavietz class 1,
+n = 5), 62.3 (Krasavietz class 2, n = 6), 96.1 (NP1227 class 1, n = 8) and
+88.3 (NP2426 class 1, n = 4). Plotted firing rates lie between 10 and 60 Hz.
+
+Fit ([script](../../scripts/fit_adaptation.py)): one isolated model cell with
+the kernel's exact equations, constant current fixed so the unadapted cell
+fires at 30 Hz, adaptation time constant fixed at 500 ms (the measurement
+window), increment b solved by bisection to the target ratio. The ratio is
+quantized by the small spike counts, so fits are coarse.
+
+- Primary, lower bound: least adapting measured class, 60.5 percent, gives
+  b = 0.230 (achieved 61.1 percent, 18 spikes in the first second).
+- Alternate: n-weighted mean over the 23 quantified cells, 78.2 percent,
+  gives b = 1.256 (achieved 66.7 percent, 6 spikes; the target is not
+  reachable at 30 Hz with more than five spikes).
+
+Both run with the eLN rule, no depression, source weight and signs. Nothing
+else changes. Targets and their exclusion of any conditioning outcome are
+unchanged.

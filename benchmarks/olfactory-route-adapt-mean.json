@@ -1,0 +1,36 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "With the eLN rule and universal spike-frequency adaptation fitted to Seki et al. 2010 (n-weighted mean, 78.2 percent), does olfactory input settle with a sparse, odor-specific Kenyon cell response?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; edges from class ALLN cells with consensus acetylcholine onto class ALPN cells set to zero chemical weight. Adaptation: tau 500 ms, b 1.256 (n-weighted mean, 78.2 percent); no depression.",
+  "source_basis": "docs/research/2026-09-13-damping-spec.md stage 2 declaration; Seki et al. 2010 doi:10.1152/jn.00087.2010 Table 1; fit by scripts/fit_adaptation.py.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "the 320 Hz local-neuron loop cannot persist under adaptation fitted to cells that fire at tens of Hz; whether the Kenyon cell code seen without adaptation survives is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": "eln_to_pn_electrical",
+  "damping": {
+    "depress_factor": 1.0,
+    "tau_rec_ms": 1006.0,
+    "adapt_b": 1.256,
+    "tau_adapt_ms": 500.0
+  }
+}
