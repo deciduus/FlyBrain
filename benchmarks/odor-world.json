@@ -57,7 +57,7 @@
     "half_max_concentration": {"cis_vaccenyl_acetate": 0.01, "carbon_dioxide": 0.01},
     "half_max_note": "arbitrary concentration units; declared free parameter of this door, not measured",
     "current_rule": "isolated-cell relation rate = 1000/(2.2 + 20 ln(I/(I-7))) Hz inverted exactly: I = 7 e^x/(e^x - 1), x = (1000/rate - 2.2)/20; below 10 Hz, I scales linearly from 0 to I(10 Hz) = 7.05 (subthreshold)",
-    "current_at_rate_max": 53.7
+    "current_at_rate_max": 53.6
   },
   "bilateral_sampling": {
     "sample_points": "left and right funiculus (third antennal segment), Stocker 1994, doi:10.1007/BF00305372",

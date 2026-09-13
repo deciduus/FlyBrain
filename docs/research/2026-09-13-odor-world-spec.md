@@ -86,7 +86,7 @@ The door inverts that relation exactly:
 
     x = (1000 / rate - 2.2) / 20,   I = 7 e^x / (e^x - 1).
 
-RATE_MAX is 200 Hz (I = 53.7 units). Rates below the source's 10 Hz floor
+RATE_MAX is 200 Hz (I = 53.6 units). Rates below the source's 10 Hz floor
 (I = 7.05 units) map linearly to subthreshold current, `I = I(10 Hz) * rate / 10`,
 so that zero concentration gives zero current and the map is continuous; a
 subthreshold current fires no isolated cell. Constant current replaces Poisson
