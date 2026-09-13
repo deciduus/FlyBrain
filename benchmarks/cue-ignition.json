@@ -1,0 +1,41 @@
+{
+  "schema": "flybrain.cue_ignition_probe.v1",
+  "question": "Does a brief synthetic cue current leave the retained graph in a self-sustaining active state, and does the candidate teacher neuron fire in that state without teaching current?",
+  "circuit_run": "outputs/conditioning-circuit/20260913T085447619968Z-ee317956",
+  "mbon_id": 10704,
+  "teacher_id": 11900,
+  "side": "L",
+  "seed": 0,
+  "cue_size": 32,
+  "cue_partition": "Identical to benchmarks/conditioning-probe.json: permutation of sorted ipsilateral eligible presynaptic indices, A first 32. Subsets use the first k cells of A in partition order.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "teacher_pulse_ms": 20,
+  "teacher_starts_after_onset_ms": [0, 250, 500, 750],
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms of the poststimulus period, which begins 1000 ms after all input ends. With membrane 20 ms, synapse 5 ms and 1.8 ms delay, activity that is not recurrently regenerated cannot persist that long.",
+  "predictions_before_run": [
+    "silence: zero spikes throughout",
+    "teacher_only: teacher spikes only inside its pulses; not sustained",
+    "cue_A 32 cells at 30: sustained, matching the conditioning probe records",
+    "the ignition boundary in cell count and current is unknown and is the measurement"
+  ],
+  "conditions": [
+    {"name": "silence", "cue_cells": 0, "cue_current": 0.0, "teacher_pulses": false},
+    {"name": "teacher_only", "cue_cells": 0, "cue_current": 0.0, "teacher_pulses": true},
+    {"name": "cue32_c30", "cue_cells": 32, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue16_c30", "cue_cells": 16, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue8_c30", "cue_cells": 8, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue4_c30", "cue_cells": 4, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue2_c30", "cue_cells": 2, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue1_c30", "cue_cells": 1, "cue_current": 30.0, "teacher_pulses": false},
+    {"name": "cue32_c15", "cue_cells": 32, "cue_current": 15.0, "teacher_pulses": false},
+    {"name": "cue32_c10", "cue_cells": 32, "cue_current": 10.0, "teacher_pulses": false},
+    {"name": "cue32_c8", "cue_cells": 32, "cue_current": 8.0, "teacher_pulses": false},
+    {"name": "cue32_c7", "cue_cells": 32, "cue_current": 7.0, "teacher_pulses": false},
+    {"name": "cueB32_c30", "cue_cells": 32, "cue_current": 30.0, "teacher_pulses": false, "cue": "B"}
+  ],
+  "boundary": "Fresh NativeBrain per condition; no learning; no body, sensory encoder, action or reward. Currents are synthetic model inputs, not odors. The 7-unit single-cell threshold is an algebraic property of the retained LIF proxy. Sustained activity is a property of this model configuration, not a measurement of the animal."
+}

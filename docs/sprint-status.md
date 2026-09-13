@@ -1,8 +1,10 @@
 # FlyBrain sprint checkpoint
 
-September 13, 2026. **Goal paused at the user's request.** This file records
-the current sprint and the work to consider when the user resumes it. None of
-the three levels of the [organism objective](organism-goal.md) is complete.
+September 13, 2026. **Goal resumed.** The user restated the organism vision
+(integrated organism, learning organism, capability frontier) and asked to
+proceed with no skips or workarounds and no predefined behavior. Backlog
+priority 1 is now done; see below. None of the three levels of the
+[organism objective](organism-goal.md) is complete.
 
 ## What exists at this checkpoint
 
@@ -26,7 +28,15 @@ the three levels of the [organism objective](organism-goal.md) is complete.
   and a frozen experiment with neural and timing controls. Its evidence and
   limitations are recorded in the [conditioning finding](findings/2026-09-13-conditioning.md).
 
-**Sprint outcome:** the candidate rule and saved parameters work mechanically,
+**Diagnosis (resumed sprint):** the [cue ignition finding](findings/2026-09-13-cue-ignition.md)
+shows the retained graph is bistable. Fewer than about 16 driven KC cells leave
+the graph silent and the MBON unreached; 16 or more, at any current that fires
+a cell, ignite one global state of about 16,200 neurons in which the teacher
+fires at 330 Hz. All conditioning arms ran inside that state, so the rule's
+timing terms never mattered. No intermediate regime exists in this proxy.
+Any fix is a declared physiological hypothesis (see backlog row 1).
+
+**Previous sprint outcome:** the candidate rule and saved parameters work mechanically,
 but this attempt does not establish selective learning. Forward, backward,
 unpaired and no-teacher-current conditions all depress all 792 selected edges
 to the same floor. The teaching neuron fires without scheduled teaching input.
@@ -49,7 +59,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 
 | Priority | Next investigation | Evidence needed before progressing |
 | --- | --- | --- |
-| 1 | Diagnose the conditioning result and its negative controls before connecting learning to behavior | Account for endogenous teacher activity, cue population spread, saturation and timing specificity; keep current attempt as a fixed comparator. Any new physiological mechanism or calibration protocol must be declared before its evaluation. |
+| 1 | **Done:** endogenous teacher activity, cue spread and saturation are all one cause, global ignition. **Next:** declare and test a mechanism that gives the proxy a stable low-activity regime in which a sparse cue reaches the MBON without ignition (candidates: inhibitory/adaptation balance, weight scaling, slow modulatory action for dopamine-class edges). Calibration data must be separate from the conditioning evaluation; keep both existing runs as fixed comparators. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
 | 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |
