@@ -227,3 +227,20 @@ The lobe timing and lobe ratio are graphical estimates. The activity-to-rate
 gain, the unit identification and the sampling distance are declared. No
 full-brain run was made; whether the time course reduces the Kenyon cell
 onset burst is the next measurement.
+
+### Computed properties of the declared model (model outputs, not measurements)
+
+Isolated cell, 5 ms bins, concentration step held constant: at 0.2 V the rate
+is 2 Hz in the first bin, 16 Hz at 50 ms, 31 Hz at 200 ms, peak 36 Hz at
+650 ms, 31 Hz at 5 s; at 2 V: 3, 25, 55, peak 81 Hz at 940 ms, 51 Hz at 5 s;
+at 40 V: 4, 31, 67, peak 98 Hz at 1.4 s, 89 Hz at 5 s. With eps at its lower
+bound the activation and inactivation rates sum to about 4.2 per s, so the
+receptor time constant is about 240 ms; the graphical 40 ms spike filter only
+mildly sharpens that rise, and return to a0 takes many seconds at beta = 1.26
+per s. The onset is therefore graded over hundreds of milliseconds rather than
+a one-bin step; whether that is enough to remove the Kenyon cell onset burst
+is the next measurement. The probe helper with the olfactory-route timing
+(onset 500 ms, 1,000 ms pulse, 68 Hz peak, 1 mm, D 5 mm^2/s) needs a source
+scale of 77.5 V-units (peak concentration 0.93 V) and yields 0, 10, 41, 62,
+68, 31 and 8 Hz at 5, 50, 200, 500, 1,000 ms after onset and 500 and 1,500 ms
+after offset.
