@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
 from flybrain.conditioning import step_with_current
 from flybrain.damped import Damping
+from flybrain.odor_world import ReceptorIndex, pulse_current_series
 from scripts.probe_cue_ignition import windows
 
 
@@ -239,6 +240,13 @@ def run(plan_path: Path, output: Path) -> dict:
         tag = "" if scale == 1.0 else f"@w{scale:g}"
         conditions += [{"name": t + tag, "orn_type": t, "scale": scale} for t in orn_types]
     current = float(plan["stimulus_current"])
+    input_model = plan.get("input_model", "constant_current")
+    if input_model not in ("constant_current", "orn_transduction"):
+        raise ValueError("input_model must be 'constant_current' or 'orn_transduction'")
+    receptors = ReceptorIndex.from_annotations(ROOT) if input_model == "orn_transduction" else None
+    if receptors is not None:
+        skipped = [t for t in orn_types if t not in receptors.types]
+        orn_types = [t for t in orn_types if t in receptors.types]
     result = {"schema": "flybrain.olfactory_route_result.v1", "status": "running", "boundary": plan["boundary"],
               "selection_rule": plan["selection_rule"], "stimulus_current": current,
               "isolated_cell_rate_hz": float(isolated_rate_hz(current)),
@@ -250,7 +258,9 @@ def run(plan_path: Path, output: Path) -> dict:
               "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
-              "orn_types": orn_types, "conditions": {}, "provenance": provenance}
+              "orn_types": orn_types, "input_model": input_model,
+              "skipped_non_antennal_types": skipped if receptors is not None else [],
+              "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
     started = time.perf_counter()
     for arm in conditions:
@@ -260,6 +270,13 @@ def run(plan_path: Path, output: Path) -> dict:
         currents = np.zeros((2, n), dtype=np.float32)
         currents[1, cells] = current
         codes = schedule(plan, stimulated)
+        series = None
+        if stimulated and receptors is not None:
+            series, series_record = pulse_current_series(
+                receptors, arm["orn_type"], float(plan["prestimulus_ms"]), float(plan["stimulus_ms"]),
+                float(plan["peak_rate_hz"]), float(dt), tail_ms=float(plan["poststimulus_ms"]))
+            if len(series) != len(codes):
+                raise ValueError("pulse series length does not match the schedule")
         model = NativeBrain(graph)
         if len(flip_edges):
             model.weight[flip_edges] *= np.float32(-1.0)
@@ -281,10 +298,11 @@ def run(plan_path: Path, output: Path) -> dict:
         hashes = []
         wall = 0.0
         for row, code in enumerate(codes):
+            drive = series[row] if series is not None else currents[int(code)]
             if damping is None:
-                observed, elapsed = step_with_current(model, currents[int(code)], dt)
+                observed, elapsed = step_with_current(model, drive, dt)
             else:
-                observed, elapsed = damping.step_with_current(currents[int(code)], dt)
+                observed, elapsed = damping.step_with_current(drive, dt)
             wall += elapsed
             counts[row] = observed[selected]
             totals[row] = observed.sum(dtype=np.int64)
@@ -297,6 +315,7 @@ def run(plan_path: Path, output: Path) -> dict:
                             total_counts=totals, full_count_sha256=np.asarray(hashes), stimulated_cells=cells,
                             **{f"full_totals_{k}": v for k, v in window_totals.items()})
         summary = {"orn_type": arm["orn_type"], "weight_scale": float(arm["scale"]), "stimulated_cells": int(len(cells)),
+                   "input_series": {k: v for k, v in series_record.items() if not hasattr(v, "shape")} if series is not None else None,
                    "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path), "native_wall_seconds": wall,
                    "windows": {}}
         for key, (lo, hi) in win.items():
