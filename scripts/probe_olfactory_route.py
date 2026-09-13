@@ -166,7 +166,7 @@ def run(plan_path: Path, output: Path) -> dict:
     gap_plan = plan.get("gap_coupling")
     gap_arrays = None
     if gap_plan is not None:
-        if not isinstance(gap_plan, dict) or damping_plan is None:
+        if not isinstance(gap_plan, dict) or plan.get("damping") is None:
             raise ValueError("gap_coupling requires a damping block and an object of coefficients")
         graph_arrays = np.load(graph)
         gap_arrays = gap_junction_pairs(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, gap_plan)
