@@ -23,8 +23,9 @@ from flybrain.damped import Damping
 
 def _rules():
     from scripts.probe_olfactory_route import (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges,
-                                               gap_junction_pairs, load_annotations, slow_inhibition_edges)
-    return electrical_eln_to_eln_edges, electrical_eln_to_pn_edges, gap_junction_pairs, load_annotations, slow_inhibition_edges
+                                               gap_junction_pairs, load_annotations, modulator_edges, slow_inhibition_edges)
+    return (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges, gap_junction_pairs, load_annotations,
+            slow_inhibition_edges, modulator_edges)
 
 
 def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple[Damping, dict[str, Any]]:
@@ -35,7 +36,7 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
     ``source`` and weight scales other than 1.0 are rejected here on purpose: the
     declared configuration uses neither.
     """
-    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule = _rules()
+    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule = _rules()
     if plan.get("sign_variant", "source") != "source" or list(plan.get("weight_scales", [1.0])) != [1.0]:
         raise ValueError("configure_brain supports only source signs and weight scale 1.0")
     if plan.get("damping") is None:
@@ -58,6 +59,10 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         edges = eln_eln_rule(ROOT, ids, ptr, post, classes)
         model.weight[edges] = np.float32(float(plan["eln_to_eln_weight"]))
         record["eln_to_eln"] = {"edges": int(len(edges)), "weight": float(plan["eln_to_eln_weight"])}
+    if plan.get("modulator_fast_weight_zero"):
+        edges = mod_rule(ROOT, ids, ptr)
+        model.weight[edges] = np.float32(0.0)
+        record["modulator_fast_weight_zero"] = {"edges": int(len(edges))}
     damping = Damping(model, **plan["damping"])
     if plan.get("gap_coupling") is not None:
         arrays = gap_rule(ROOT, ids, ptr, post, classes, plan["gap_coupling"])

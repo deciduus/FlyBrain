@@ -106,6 +106,23 @@ def gap_junction_pairs(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.nd
     return np.concatenate(src_list), np.concatenate(dst_list), np.concatenate(coef_list)
 
 
+def modulator_edges(root: Path, ids: np.ndarray, ptr: np.ndarray) -> np.ndarray:
+    """Outgoing edges of cells whose consensus transmitter is dopamine, octopamine or serotonin.
+
+    These act through G-protein-coupled receptors on time scales of hundreds of
+    milliseconds and longer (the KC-to-MBON plasticity itself is their measured
+    effect); the source proxy gives them fast excitatory weight (+1 sign). The
+    declared variant sets their fast weight to zero and keeps them as teaching
+    signals only.
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    modulator = np.isin(consensus, ["dopamine", "octopamine", "serotonin"])
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero(modulator[sources])
+
+
 def slow_inhibition_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from consensus-GABA cells onto class ALPN cells (the GABA-B share is measured on PNs)."""
     import pyarrow.feather as feather
@@ -187,6 +204,11 @@ def run(plan_path: Path, output: Path) -> dict:
             raise ValueError("slow_inhibition requires a damping block and an object with fraction and tau_ms")
         graph_arrays = np.load(graph)
         slow_edges = slow_inhibition_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
+    modulator_zero = bool(plan.get("modulator_fast_weight_zero", False))
+    mod_edges = np.zeros(0, dtype=np.int64)
+    if modulator_zero:
+        graph_arrays = np.load(graph)
+        mod_edges = modulator_edges(ROOT, ids, graph_arrays["ptr"])
     eln_eln_weight = plan.get("eln_to_eln_weight")
     eln_eln_edges = np.zeros(0, dtype=np.int64)
     if eln_eln_weight is not None:
@@ -274,6 +296,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "eln_to_eln_weight": eln_eln_weight, "eln_to_eln_edges": int(len(eln_eln_edges)),
               "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
               "slow_inhibition": slow_plan, "slow_edges": int(len(slow_edges)),
+              "modulator_fast_weight_zero": modulator_zero, "modulator_edges": int(len(mod_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
@@ -303,6 +326,8 @@ def run(plan_path: Path, output: Path) -> dict:
             model.weight[zero_edges] = np.float32(replacement_weight)
         if len(eln_eln_edges):
             model.weight[eln_eln_edges] = np.float32(eln_eln_weight)
+        if len(mod_edges):
+            model.weight[mod_edges] = np.float32(0.0)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
