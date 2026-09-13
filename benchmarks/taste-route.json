@@ -1,0 +1,45 @@
+{
+  "schema": "flybrain.taste_route_probe.v1",
+  "question": "Does the retained MaleCNS graph, under the declared calibrated brain configuration and under the uncalibrated source model, reproduce the sugar-to-MN9 sensorimotor transformation reported by Shiu et al. 2024 (Nature 634:210, doi:10.1038/s41586-024-07763-9): MN9 firing that rises with sugar GRN rate, about 45 activated neurons at 10 Hz and 455 at 200 Hz, and inhibition of MN9 by bitter GRNs?",
+  "brain_configuration": "benchmarks/olfactory-route-measured-slow.json",
+  "models": ["calibrated", "native"],
+  "model_definitions": {
+    "calibrated": "flybrain.brain_configuration.configure_brain applied to a fresh NativeBrain with the plan above (measured antennal-lobe values, universal adaptation, gap coupling, slow inhibition); stepped with Damping.step_with_current.",
+    "native": "fresh NativeBrain, source weights and signs, no damping; stepped with flybrain.conditioning.step_with_current. This is the Shiu model with MaleCNS edges and the source clock, delay and 0.275 mV weight."
+  },
+  "grn_selection_rule": {
+    "columns": ["class", "subclass", "type", "rootSide"],
+    "sugar": {"class": "gustatory", "subclass": "labellar bristle", "types": ["LB3b", "LB3c"]},
+    "bitter": {"class": "gustatory", "subclass": "labellar bristle", "types": ["LB1a", "LB1b", "LB1c", "LB1d"]},
+    "side": "L",
+    "side_column": "rootSide",
+    "basis": "MaleCNS annotations carry no Gr64f, Gr5a or Gr66a field for labellar cells (receptorType is only putative_ppk23, putative_ppk25, putative_IR52b on leg cells). Labellar bristle types come from the MaleCNS taste-connectome preprint: Tastekin et al. 2025, bioRxiv doi:10.1101/2025.08.25.671814 (v2, preprint, not peer reviewed): LB3b-c matched to Gr64f-GAL4 (sugar) and Ir56b-GAL4; LB1a-d proposed bitter, matched to Gr33a-GAL4 (Gr33a co-expresses with Gr66a in bitter GRNs, but the match is to Gr33a, not Gr66a). Shiu et al. 2024 activated labellar sugar GRNs unilaterally on the left; somaSide is empty for every gustatory cell, so the side is taken from rootSide as the source graph's own sensory-laterality convention."
+  },
+  "readout_types": ["MN9"],
+  "readout_side_column": "somaSide",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "target_rates_hz": [10, 50, 100, 200],
+  "input_model": "constant_current",
+  "rate_to_current": "flybrain.odor_world.current_for_rate: exact inverse of the isolated-cell relation rate = 1000/(2.2 + 20 ln(I/(I-7))). Constant current replaces the Poisson input of Shiu et al.; the driven cells fire regularly at the target rate instead of irregularly, and the rate is the isolated-cell rate, so recurrent input to a driven cell can raise it above the target.",
+  "activated_definition": "A neuron with at least one spike during the 1000 ms stimulus window, excluding the driven GRNs (Shiu: greater than 0 Hz firing over 30 trials of 1000 ms).",
+  "conditions": "silence; sugar at each rate; bitter at each rate; sugar at 100 Hz with bitter at 100 Hz (the coactivation test of Shiu et al.). Both models.",
+  "predictions_before_run": [
+    "silence: zero spikes in both models",
+    "native: MN9 R (contralateral) spikes rise with sugar rate; the activated-neuron count is expected to be of the same order as Shiu (45 to 455) if the MaleCNS SEZ wiring resembles FlyWire, but the source graph ignited globally under ORN drive, so a graph-wide ignition at 100 to 200 Hz is a real possibility",
+    "calibrated: adaptation and slow inhibition were fitted in the antennal lobe and applied universally; they are predicted to reduce MN9 and activated counts relative to native; whether MN9 still responds is the measurement",
+    "bitter: MN9 activity lower than sugar alone in the coactivation condition if the sign of the SEZ inhibitory pathway is preserved by the consensus transmitter predictions"
+  ],
+  "comparison_targets": {
+    "source": "Shiu et al. 2024, PMC11446845, main text, read: Of the 127,400 neurons modelled, 45 are predicted to respond to 10 Hz sugar GRN activation, and 455 to 200 Hz; MN9 activated in 100 percent of simulations at 100 Hz sugar, 1 of 100 with shuffled weights; 47 neurons predicted sugar-responsive and sufficient for feeding initiation; addition of bitter GRN activity inhibits MN6 and MN9; unilateral GRN activation drives the contralateral MN9 more strongly.",
+    "activated_10hz": 45,
+    "activated_200hz": 455,
+    "mn9_at_100hz": "fires in 100 percent of 30 trials",
+    "rates_reported": "10 to 200 Hz Poisson, 30 trials of 1000 ms, FlyWire v630, 127,400 neurons, left hemisphere GRNs"
+  },
+  "boundary": "Fresh NativeBrain (and fresh damping state for the calibrated model) per condition; no learning, body, encoder, action or reward. Constant current, one trial per condition (the model is deterministic), so no trial-fraction statistic is available; MN9 spike counts per window are reported instead."
+}
