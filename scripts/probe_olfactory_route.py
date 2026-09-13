@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
 from flybrain.conditioning import step_with_current
+from flybrain.damped import Damping
 from scripts.probe_cue_ignition import windows
 
 
@@ -66,7 +67,8 @@ def run(plan_path: Path, output: Path) -> dict:
     dll = source / "outputs/doom/libneural.dll"
     annotations = ROOT / ".runtime/brain/data/annotations.feather"
     provenance_paths = [Path(__file__).resolve(), ROOT / "scripts/probe_cue_ignition.py",
-                        ROOT / "flybrain/conditioning.py", plan_path, graph, dll, annotations,
+                        ROOT / "flybrain/conditioning.py", ROOT / "flybrain/damped.py",
+                        ROOT / "flybrain/native/kernel_damped.cpp", plan_path, graph, dll, annotations,
                         source / "doom/native.py", source / "doom/engine.py", source / "doom/kernel.cpp"]
     provenance = {str(path.relative_to(ROOT)): file_sha256(path) for path in provenance_paths}
     write_json(output / "provenance.json", provenance)
@@ -88,6 +90,9 @@ def run(plan_path: Path, output: Path) -> dict:
     scales = [float(x) for x in plan.get("weight_scales", [1.0])]
     if any(not (0.0 < x <= 1.0) for x in scales) or len(set(scales)) != len(scales):
         raise ValueError("weight_scales must be unique values in (0, 1]")
+    damping_plan = plan.get("damping")
+    if damping_plan is not None and not isinstance(damping_plan, dict):
+        raise ValueError("damping must be an object of Damping keyword parameters")
     sign_variant = plan.get("sign_variant", "source")
     if sign_variant not in ("source", "ambiguous_negative"):
         raise ValueError("sign_variant must be 'source' or 'ambiguous_negative'")
@@ -124,7 +129,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "isolated_cell_rate_hz": float(isolated_rate_hz(current)),
               "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
               "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
-              "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)),
+              "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
@@ -142,6 +147,7 @@ def run(plan_path: Path, output: Path) -> dict:
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
+        damping = Damping(model, **damping_plan) if damping_plan is not None else None
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)
@@ -149,7 +155,10 @@ def run(plan_path: Path, output: Path) -> dict:
         hashes = []
         wall = 0.0
         for row, code in enumerate(codes):
-            observed, elapsed = step_with_current(model, currents[int(code)], dt)
+            if damping is None:
+                observed, elapsed = step_with_current(model, currents[int(code)], dt)
+            else:
+                observed, elapsed = damping.step_with_current(currents[int(code)], dt)
             wall += elapsed
             counts[row] = observed[selected]
             totals[row] = observed.sum(dtype=np.int64)
@@ -187,7 +196,7 @@ def run(plan_path: Path, output: Path) -> dict:
         print(json.dumps({"condition": name, "orn_cells": summary["stimulated_cells"], "w": arm["scale"], "sustained": summary["sustained"],
                           "stim_active": stim["active_neurons"], "kc_frac": round(stim["kc_responder_fraction"], 4),
                           "readouts": stim["readout_spikes"], "wall": round(wall, 1)}), flush=True)
-        del model
+        del model, damping
         gc.collect()
     result["checks"] = {"sources_unchanged": all(file_sha256(ROOT / p) == c for p, c in provenance.items())}
     result.update(status="complete" if all(result["checks"].values()) else "technical_failure",

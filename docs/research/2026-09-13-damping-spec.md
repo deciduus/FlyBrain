@@ -1,0 +1,73 @@
+# Declared mechanism: universal activity-dependent damping
+
+September 13, 2026. Written before any evaluation run. This is the declared
+physiological hypothesis required by backlog row 1 after the
+[olfactory calibration finding](../findings/2026-09-13-olfactory-calibration.md)
+ruled out uniform weight scaling and the source's sign option.
+
+## Why this and not a circuit edit
+
+The user's constraint is minimal human choice and biological grounding. The
+retained proxy already applies one rule to every neuron and every synapse. The
+mechanism added here keeps that property: the same equations, with the same
+published constants, act on every synapse and every cell. No cell type,
+region or circuit is singled out. The alternative, editing excitatory local
+neuron output by hand, is deferred and recorded as such.
+
+## Stage 1: short-term synaptic depression on every synapse
+
+Source: Nagel and Wilson 2014, Nature Neuroscience, doi:10.1038/nn.3895
+(retrieved from PubMed Central). They fitted a standard depression model to
+recorded Drosophila ORN-to-PN excitatory postsynaptic currents: after each
+presynaptic spike the available synaptic resource is multiplied by a factor,
+and it recovers toward 1 with a time constant. For the fast, nicotinic
+(IMI-resistant) component the fitted values were factor 0.77 and recovery
+1006 ms. The retained proxy's 5 ms synapse is a fast component, so those two
+numbers are used unchanged.
+
+Model, per presynaptic neuron i with resource x_i in (0, 1], initial 1:
+
+- between spikes: dx_i/dt = (1 - x_i) / 1006 ms
+- when a spike of i is delivered (1.8 ms after it fires): every outgoing
+  edge adds weight * x_i to the target's synaptic variable, then x_i *= 0.77
+
+The resource is one number per presynaptic cell, so all of a cell's outgoing
+synapses depress together. This is the same simplification the source model
+makes for weights (one gain per synapse count). Applying the resource at
+delivery rather than at spike time shifts recovery by 1.8 ms; declared.
+
+The two constants are the only parameters. They are taken from the paper's
+fit, not tuned. They were measured at one synapse type; applying them
+everywhere is the universality hypothesis under test, not a measurement.
+
+## Stage 2, only if stage 1 fails calibration: spike-frequency adaptation
+
+Every neuron gets an adaptation current a_i: it increases by b at each spike
+and decays with time constant tau_a, subtracting from the membrane drive. This
+stage is not run unless stage 1 fails. Its constants must be sourced from a
+Drosophila measurement before it runs; no Drosophila value has been retrieved
+yet. The kernel implements the term so that stage 2 needs no further code
+change, and with b = 0 the term is inert.
+
+## Exactness requirement
+
+With factor 1 and b = 0 the new kernel must reproduce the pinned kernel's
+spike counts and state arrays exactly on the full graph. That parity is a
+test, run before any calibration.
+
+## Calibration protocol and targets
+
+The olfactory-route probe, unchanged, on the same eleven rule-selected ORN
+types, with the damped model at the source weight and source signs:
+
+1. No sustained activity: zero whole-graph spikes 1,000 ms after odor offset.
+2. Kenyon cell responders during the odor between 5 and 10 percent of 4,064
+   (Lin et al. 2014; Honegger et al. 2011).
+3. Responder sets differ between odors: the set shared by all eleven odors is
+   small relative to each odor's set.
+
+A fourth, informational readout: MBON11 and PPL101 spikes during the odor.
+No conditioning experiment, cue partition or learning outcome takes part in
+this calibration. If stage 1 meets all three targets, it becomes the declared
+brain configuration for the next conditioning attempt; if it fails, stage 2
+is sourced and declared before it runs.

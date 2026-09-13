@@ -1,0 +1,24 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "With universal short-term synaptic depression at published constants (stage 1 of the damping spec), does olfactory input settle, and is the Kenyon cell response sparse and odor-specific?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types), both sides together; source weight 1.0 and source signs. Damping: depress_factor 0.77, tau_rec_ms 1006, adaptation off.",
+  "source_basis": "docs/research/2026-09-13-damping-spec.md; constants from Nagel & Wilson 2014 (doi:10.1038/nn.3895) fast-component fit. Targets: no sustained activity, 5-10 percent KC responders (Lin 2014; Honegger 2011), odor-specific responder sets.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [1.0],
+  "damping": {"depress_factor": 0.77, "tau_rec_ms": 1006.0, "adapt_b": 0.0},
+  "readout_types": ["APL", "MBON11", "PPL101"],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "whether the antennal-lobe loop still sustains is the measurement; depression of 23 percent per spike with 1 s recovery is predicted to cut the loop's within-core positive drive by more than half within the first 200 ms of high-rate firing"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test."
+}
