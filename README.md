@@ -19,6 +19,8 @@ Open the [live neural observatory](http://127.0.0.1:8767/), select **Connect bod
 
 The 3D soma observer shows 139,662 measured cell-body positions and the model's actual sparse spike counts. A further 27,038 cells remain explicitly unplaced. The [anatomy audit](docs/anatomy-data-audit.md) documents the coordinate and coverage limits. The [bounded experiment API](docs/live-brain-runtime.md#bounded-orientation-experiments) compares live heading feedback with fixed and paired replay controls, including removal of motor output.
 
+The [first paired orientation reference](docs/findings/2026-09-13-orientation-reference.md) completed 900 observations per condition. The current live-feedback adapter did not enter the declared target zone. The result is retained as a baseline for sensory/motor calibration; no learning or successful natural orientation is claimed.
+
 The [highlight workflow](docs/live-highlights.md) captures a short left/right/beacon experiment and composes actual neural measurements and body frames into a shareable MP4, with its raw evidence retained locally.
 
 The [brain response report](http://127.0.0.1:8766/) shows recorded background, left-retinal, and right-retinal trials. The left trial repeated exactly after fresh construction. These are short fixed-dynamics runs, not a live display or a validated visual system.

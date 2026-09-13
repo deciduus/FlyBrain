@@ -155,6 +155,12 @@ Only one runner or manual operator should control a connected experiment at a
 time. The browser can observe it without changing its inputs. These trials keep
 all neural dynamics and readout parameters fixed; they do not introduce learning.
 
+Generate a self-contained comparison page with
+`scripts/render_orientation_report.py <run-directory>`. Its optional
+`--metrics <path>` selects a separately derived metrics artifact while retaining
+links to the raw results and attempts. The [first reference finding](findings/2026-09-13-orientation-reference.md)
+documents the measured negative result and the corrected scoring convention.
+
 ## Recording and measured smoke results
 
 Recording creates a unique folder under `outputs/brain-runs`. `manifest.json` stores source and kernel hashes plus fixed decoder equations. `samples.jsonl` records every completed 20 ms sample with all four exact applied-input hashes and stimulus transitions, readout rates, decoded drive, acknowledged body time/sequence/pose, neural/body wall time, process resource sample, and source hashes. `report.json` is written when recording stops. One run is bounded to 1,000,000 samples; ordinary minute-scale manual runs are not subject to a short trial cap.

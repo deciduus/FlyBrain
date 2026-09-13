@@ -1,0 +1,58 @@
+{
+  "schema": "flybrain.bench.plan.v1",
+  "name": "orientation-reference",
+  "experiment": "orientation",
+  "parameters": {
+    "observation_dt_s": 0.02,
+    "chunk_observations": 10,
+    "on_target_tolerance_rad": 0.5235987755982988,
+    "acquisition_sustain_s": 0.2,
+    "cue_schedules": [
+      {
+        "name": "left_to_right",
+        "segments": [
+          {"name": "initial", "duration_s": 3.0, "target_angle_rad": 1.5707963267948966},
+          {"name": "changed", "duration_s": 3.0, "target_angle_rad": -1.5707963267948966}
+        ]
+      },
+      {
+        "name": "right_to_left",
+        "segments": [
+          {"name": "initial", "duration_s": 3.0, "target_angle_rad": -1.5707963267948966},
+          {"name": "changed", "duration_s": 3.0, "target_angle_rad": 1.5707963267948966}
+        ]
+      },
+      {
+        "name": "left_to_right_repeat",
+        "segments": [
+          {"name": "initial", "duration_s": 3.0, "target_angle_rad": 1.5707963267948966},
+          {"name": "changed", "duration_s": 3.0, "target_angle_rad": -1.5707963267948966}
+        ]
+      }
+    ],
+    "conditions": ["live", "fixed", "replay", "replay_zero"]
+  },
+  "research": {
+    "question": "Does live heading feedback change orientation toward held-out visual cue transitions relative to fixed and paired replay controls?",
+    "hypothesis": "The measured feedback-mode differences, including null results, will identify whether this engineered loop merits a larger behavior study.",
+    "rationale": "Three predeclared six-second cue pairs provide a reference measurement; no gains or thresholds are tuned from its outcomes.",
+    "success_criteria": [
+      "All four conditions preserve exact raw step samples and source provenance.",
+      "Report angular MAE, 30-degree on-target fraction, 200-ms sustained acquisition, tilt, failures, and paired replay input-hash checks."
+    ],
+    "limitations": [
+      "This is an engineered neural/body interface benchmark, not evidence of natural fly orientation or learning.",
+      "Three cue pairs and one fixed schedule do not establish generalization.",
+      "Replay and fixed-heading controls test feedback contribution; they do not isolate every sensory or decoder assumption."
+    ],
+    "claim_scope": "simulation_mechanism",
+    "biological_basis": [
+      "Heading persistence and visual anchoring motivate the task design; the current sensory map and body adapter remain approximations."
+    ],
+    "engineering_assumptions": [
+      "The API advances exactly 20 ms per observation while paused and returns one step_samples item per observation.",
+      "Replay receives the paired live feedback.heading_rad sequence; motor_mode zero removes the declared output while retaining the experiment path.",
+      "A 30-degree tolerance and 200-ms sustained acquisition window are declared before measurement."
+    ]
+  }
+}

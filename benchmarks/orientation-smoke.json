@@ -1,0 +1,42 @@
+{
+  "schema": "flybrain.bench.plan.v1",
+  "name": "orientation-smoke",
+  "experiment": "orientation",
+  "parameters": {
+    "observation_dt_s": 0.02,
+    "chunk_observations": 10,
+    "on_target_tolerance_rad": 0.5235987755982988,
+    "acquisition_sustain_s": 0.2,
+    "cue_schedules": [
+      {
+        "name": "left_to_right_smoke",
+        "segments": [
+          {"name": "initial", "duration_s": 0.5, "target_angle_rad": 1.5707963267948966},
+          {"name": "changed", "duration_s": 0.5, "target_angle_rad": -1.5707963267948966}
+        ]
+      }
+    ],
+    "conditions": ["live", "fixed", "replay", "replay_zero"]
+  },
+  "research": {
+    "question": "Does the orientation API preserve a complete paired live/fixed/replay smoke protocol?",
+    "hypothesis": "The pipeline should retain exact step samples and distinguish feedback modes without claiming behavioral success.",
+    "rationale": "Infrastructure smoke only; the short schedule is not a held-out behavior benchmark.",
+    "success_criteria": [
+      "All four conditions configure, step, pause, and retain exact step_samples.",
+      "Paired replay input hashes are compared when the API exposes them."
+    ],
+    "limitations": [
+      "One short cue pair cannot establish orientation or generalization.",
+      "The body, sensory encoding, neural dynamics, and decoder remain engineered layers."
+    ],
+    "claim_scope": "infrastructure_validation",
+    "biological_basis": [
+      "Cue-bearing and heading feedback are an engineered test interface, not calibrated biological vision."
+    ],
+    "engineering_assumptions": [
+      "The API advances exactly 20 ms per observation and permits at most 10 observations per step request.",
+      "Replay uses the paired live feedback.heading_rad sequence and zero motor output is an explicit control condition."
+    ]
+  }
+}

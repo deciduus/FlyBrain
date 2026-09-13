@@ -2,6 +2,12 @@
 
 **Date:** 2026-09-12. This is a source and model audit only. No flight simulation, installation, training, or performance claim was made.
 
+**September 13 update:** the [isolated wing-rig probe](wing-rig-evidence.md) now
+compiles the installed experimental FlyGym/FlyBody integration with full meshes
+and verifies six wing joints under bounded pitch commands. It provides a v2
+transfer for a focused Blender inspection. The historical audit below describes
+the earlier state; the working walking runtime still uses fixed wing geometry.
+
 ## Verified current capability
 
 The current runtime constructs FlyGym's `NeuroMechFly` with `Skeleton(..., JointPreset.LEGS_ONLY)` and `ActuatedDOFPreset.LEGS_ACTIVE_ONLY` in the installed `flygym_demo/complex_terrain/common.py` (`make_locomotion_fly`, lines 48-90). The fast controller therefore has 42 leg position outputs and six adhesion outputs (`flybrain/controller.py`, lines 242-300). The NeuroMechFly rigging contains left and right wing meshes and masses (`.runtime/flygym/Lib/site-packages/flygym/assets/model/neuromechfly/rigging.yaml`, lines 53-81), so the viewer can show wings, but this construction does not add wing hinge joints, wing actuators, flapping kinematics, or aerodynamic forces. The visible wings are therefore appearance/body geometry, not a flight capability.
