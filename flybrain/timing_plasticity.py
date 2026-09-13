@@ -103,3 +103,24 @@ class MeasuredTimingPlasticity(CandidateEligibilityPlasticity):
                 "changed_edge_count": int(np.count_nonzero(self.current_weights != self.base_weights)),
                 "min_fraction": float(np.min(self.current_weights / self.base_weights)),
                 "max_fraction": float(np.max(self.current_weights / self.base_weights))}
+
+
+def restore_weights(brain: Any, path: str) -> dict[str, Any]:
+    """Apply saved plastic weights (which may exceed base, unlike the candidate rule) to a fresh brain.
+
+    Validates edge identity and base weights before any mutation; learning stays off.
+    """
+    with np.load(path, allow_pickle=False) as saved:
+        edges = np.asarray(saved["eligible_edge_indices"], dtype=np.int64)
+        base = np.asarray(saved["base_weights"], dtype=np.float32)
+        current = np.asarray(saved["current_weights"], dtype=np.float32)
+    if edges.ndim != 1 or base.shape != edges.shape or current.shape != edges.shape:
+        raise ValueError("saved plastic arrays are misaligned")
+    if not np.array_equal(np.asarray(brain.weight[edges], dtype=np.float32), base):
+        raise ValueError("saved base weights do not match the destination graph")
+    fractions = current / base
+    if not np.isfinite(fractions).all() or np.any(fractions < 0.1 - 1e-6) or np.any(fractions > FRACTION_CEILING + 1e-6):
+        raise ValueError("saved weights violate the declared fraction bounds")
+    brain.weight[edges] = current
+    return {"edges": int(len(edges)), "changed": int(np.count_nonzero(current != base)),
+            "min_fraction": float(fractions.min()), "max_fraction": float(fractions.max())}

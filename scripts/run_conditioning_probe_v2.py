@@ -26,7 +26,7 @@ from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
 from flybrain.conditioning import CandidateEligibilityPlasticity
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
-from flybrain.timing_plasticity import MeasuredTimingPlasticity
+from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 
 
 def trial_layout(plan: dict, arm: dict) -> dict:
@@ -139,10 +139,13 @@ def run(plan_path: Path, output: Path) -> dict:
             for phase in phases:
                 model, damping, _ = fresh_brain()
                 if state_path is not None:
-                    restored = CandidateEligibilityPlasticity.import_state(model, state_path)
-                    restored.set_enabled(False)
-                    restored.trace.fill(0)
-                    del restored
+                    if rule_name == "measured_timing":
+                        restore_weights(model, state_path)
+                    else:
+                        restored = CandidateEligibilityPlasticity.import_state(model, state_path)
+                        restored.set_enabled(False)
+                        restored.trace.fill(0)
+                        del restored
                 rows = len(series[(cue, phase)])
                 counts = np.zeros((rows, len(selected)), dtype=np.int32)
                 totals = np.zeros(rows, dtype=np.int64)
