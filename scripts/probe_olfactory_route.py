@@ -184,6 +184,14 @@ def run(plan_path: Path, output: Path) -> dict:
     orn_types = sorted(t for t in np.unique(types) if t.startswith(plan["orn_prefix"]))
     if not orn_types:
         raise ValueError("No ORN types in the retained graph")
+    input_model = plan.get("input_model", "constant_current")
+    if input_model not in ("constant_current", "orn_transduction"):
+        raise ValueError("input_model must be 'constant_current' or 'orn_transduction'")
+    receptors = ReceptorIndex.from_annotations(ROOT) if input_model == "orn_transduction" else None
+    skipped = []
+    if receptors is not None:
+        skipped = [t for t in orn_types if t not in receptors.types]
+        orn_types = [t for t in orn_types if t in receptors.types]
     stride = int(plan.get("orn_type_stride", 1))
     if stride < 1:
         raise ValueError("orn_type_stride must be positive")
@@ -240,13 +248,6 @@ def run(plan_path: Path, output: Path) -> dict:
         tag = "" if scale == 1.0 else f"@w{scale:g}"
         conditions += [{"name": t + tag, "orn_type": t, "scale": scale} for t in orn_types]
     current = float(plan["stimulus_current"])
-    input_model = plan.get("input_model", "constant_current")
-    if input_model not in ("constant_current", "orn_transduction"):
-        raise ValueError("input_model must be 'constant_current' or 'orn_transduction'")
-    receptors = ReceptorIndex.from_annotations(ROOT) if input_model == "orn_transduction" else None
-    if receptors is not None:
-        skipped = [t for t in orn_types if t not in receptors.types]
-        orn_types = [t for t in orn_types if t in receptors.types]
     result = {"schema": "flybrain.olfactory_route_result.v1", "status": "running", "boundary": plan["boundary"],
               "selection_rule": plan["selection_rule"], "stimulus_current": current,
               "isolated_cell_rate_hz": float(isolated_rate_hz(current)),
