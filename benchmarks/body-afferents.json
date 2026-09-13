@@ -1,0 +1,47 @@
+{
+  "schema": "flybrain.body_afferents.plan.v1",
+  "name": "body-afferents-v1",
+  "parameters": {
+    "peak_rate_hz": 100.0,
+    "rate_relation": "rate_hz = 1000 / (2.2 + 20 ln(I / (I - 7))) for I > 7, else 0",
+    "leg_nerves": {"ProLN": "front", "MesoLN": "middle", "MetaLN": "hind"},
+    "side_field": "somaSide, falling back to rootSide",
+    "channels": {
+      "chordotonal": {
+        "annotation": "class mechanosensory_proprioceptive, subclass chordotonal organ, leg entry nerve",
+        "body_quantities": ["femur_tibia_angle_deg from body frames", "femur_tibia_velocity_deg_s from hinge qvel"],
+        "rule": "drive = (20/53) clip(|angle - 90| / 90) + (33/53) clip(|velocity| / 360)"
+      },
+      "campaniform": {
+        "annotation": "class mechanosensory_proprioceptive, subclass campaniform sensilla, leg entry nerve",
+        "body_quantities": ["leg ground reaction force along gravity divided by body weight"],
+        "rule": "drive = clip(load_fraction, 0, 1)"
+      },
+      "tactile": {
+        "annotation": "class mechanosensory_tactile, subclass mechanosensory bristle or leg, leg entry nerve",
+        "body_quantities": ["any tibia or tarsus ground contact on the leg"],
+        "rule": "drive = 1 while in contact, else 0"
+      }
+    },
+    "explicitly_unmapped": [
+      "hair plate (no joint excursion reference: FlyGym joints are unlimited and no threshold source)",
+      "proprioceptive subclass leg, notum, wing, haltere, abdomen, neck",
+      "non-leg entry nerves: ADMN, DMetaN, PDMN, AbN3, PrN, ProCN, ProAN, DProN, VProN",
+      "cells without a side"
+    ]
+  },
+  "sources": [
+    {"citation": "Mamiya A, Gurung P, Tuthill JC (2018) Neural coding of leg proprioception in Drosophila. Neuron 100:636-650", "doi": "10.1016/j.neuron.2018.09.009", "verified": "PubMed 30293823"},
+    {"citation": "Tuthill JC, Wilson RI (2016) Mechanosensation and adaptive motor control in insects. Curr Biol 26:R1022-R1038", "doi": "10.1016/j.cub.2016.06.070", "verified": "PubMed 27780045"},
+    {"citation": "Tuthill JC, Azim E (2018) Proprioception. Curr Biol 28:R194-R203", "doi": "10.1016/j.cub.2018.01.064", "verified": "PubMed 29510103"},
+    {"citation": "Dinges GF et al. (2021) Location and arrangement of campaniform sensilla in Drosophila melanogaster. J Comp Neurol 529:905-925", "doi": "10.1002/cne.24987", "verified": "PubMed 32678470"},
+    {"citation": "Wang-Chen S et al. (2024) NeuroMechFly v2: simulating embodied sensorimotor control in adult Drosophila. Nat Methods 21:2353-2362", "doi": "10.1038/s41592-024-02497-y", "verified": "PubMed 39533006"}
+  ],
+  "research": {
+    "question": "Which annotated leg mechanosensory populations of the retained graph can be driven from measured FlyGym body state by a declared rule, and how many cells remain without a justified body signal?",
+    "design": "Population membership is read from annotation fields only. Each body step yields one float32 current vector. No neural simulation is run by this plan; counts are measured by scripts/summarize_body_afferents.py.",
+    "comparison_boundary": "The current vector is an interface. It is not injected into the live observer and no behavioral or neural outcome informs any parameter here.",
+    "decision_boundary": "peak_rate_hz is declared, not measured; the FeCO subtype weights come from published driver-line counts, not from fitting.",
+    "claim_scope": "declared_body_afferent_interface"
+  }
+}
