@@ -25,6 +25,12 @@ The supported inputs are:
 - `left` and `right`: drive R1-R6 cells carrying the exact MaleCNS `rootSide` label.
 - `moving_pattern`: a moving sinusoid sampled at the inferred retinal UV coordinates.
 - `beacon`: a Gaussian field in the same inferred UV plane. When a body lease is active, the next neural sample uses the heading returned by the preceding body step.
+- `world_beacon`: a separately named Gaussian using world-left positive azimuth
+  and image-right positive u. It preserves the original `beacon` experiment
+  rather than silently changing the archived reference's input convention.
+- `landmark`: finite-cylinder intersections from the [physical arena](landmark-arena.md)
+  using measured full thorax pose and inferred retinal rays. Requires that arena
+  and a requested body connection; heading-only replay is rejected.
 
 The binned preview is calculated from the exact luminance vector supplied to `NativeBrain.step`. Each observation also retains the four applied 5 ms inputs with exact float32-array hashes, timing, stimulus settings, and any pulse transition. The UV projection comes from DOOMFLY's connection-derived retinal mapping. It is an inspectable display/sensory approximation, not calibrated fly optics or phototransduction.
 
@@ -50,7 +56,10 @@ Zero readout activity produces `[0, 0]`; there is no fallback locomotion command
 
 Body control uses an explicit lease. The neural service validates the returned lease ID, connected state, and strictly increasing sequence number, then asks the body for exactly 20 ms per accepted step. The body stays paused between requests. Pausing the brain detaches the lease. A manual body pause, resume, reset, or controller action revokes the lease; the brain then stops coupling and requires a new user connection instead of silently reclaiming control. If matching detachment cannot be confirmed, state reports `lease_cleanup_uncertain` and coupling remains off.
 
-Only `beacon` uses the body's returned heading to update the next sensory field. The fixed `left`, `right`, `background`, and moving-pattern stimuli do not close a body-to-brain feedback loop.
+`beacon` and `world_beacon` use the body's returned heading to update the next
+sensory field. `landmark` uses its returned full pose and the shared object
+geometry. The fixed `left`, `right`, `background`, and moving-pattern stimuli do
+not close a body-to-brain feedback loop.
 
 ## API
 

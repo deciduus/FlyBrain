@@ -2,7 +2,7 @@
 
 A personal research playground for biomimetic AI anchored in measured fly-brain connectivity, exploring both natural capabilities and what can transfer to unfamiliar environments.
 
-Status: a live MaleCNS service now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its neural readouts can drive the FlyGym/MuJoCo body through an explicit experimental adapter. The beacon stimulus feeds measured body heading back into the next sensory input. Dynamics and readout weights remain fixed; learning is off and natural walking competence is unvalidated.
+Status: a live MaleCNS service now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its neural readouts can drive the FlyGym/MuJoCo body through an explicit experimental adapter. Directional beacons use body-heading feedback; the optional physical landmark arena uses full body pose and finite-object retinal rays. Dynamics and readout weights remain fixed; learning is off and natural walking competence is unvalidated.
 
 **Current priority, September 13:** build on the first whole-MaleCNS neural run to test biologically supported sensing, dynamics, plasticity, and memory. The body viewer is supporting equipment. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category; [brain runtime evidence](docs/brain-runtime-evidence.md) records the implemented first experiment.
 
@@ -19,7 +19,9 @@ Open the [live neural observatory](http://127.0.0.1:8767/), select **Connect bod
 
 The 3D soma observer shows 139,662 measured cell-body positions and the model's actual sparse spike counts. A further 27,038 cells remain explicitly unplaced. The [anatomy audit](docs/anatomy-data-audit.md) documents the coordinate and coverage limits. The [bounded experiment API](docs/live-brain-runtime.md#bounded-orientation-experiments) compares live heading feedback with fixed and paired replay controls, including removal of motor output.
 
-The [first paired orientation reference](docs/findings/2026-09-13-orientation-reference.md) completed 900 observations per condition. The current live-feedback adapter did not enter the declared target zone. The result is retained as a baseline for sensory/motor calibration; no learning or successful natural orientation is claimed.
+The [first paired orientation reference](docs/findings/2026-09-13-orientation-reference.md) completed 900 observations per condition. In that reference, the original live-feedback adapter did not enter the declared target zone. The result is retained as a baseline for sensory/motor calibration; no learning or successful natural orientation is claimed.
+
+The subsequent [independent direction calibration](docs/findings/2026-09-13-direction-calibration.md) measured both boundaries separately. The fixed neural readout favors one turn direction under dark retinal input and all tested legacy beacons. The [minimal landmark arena](docs/landmark-arena.md) now supplies a physical object, contact geometry and pose-dependent retinal rays for the next behavior experiments. Learning remains off. Antennae are documented as a future functional sensing branch in the [roadmap](docs/research-branches.md#antennae-as-a-future-sensing-and-action-branch).
 
 The [highlight workflow](docs/live-highlights.md) captures a short left/right/beacon experiment and composes actual neural measurements and body frames into a shareable MP4, with its raw evidence retained locally.
 

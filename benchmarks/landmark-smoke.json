@@ -1,0 +1,42 @@
+{
+  "schema": "flybrain.landmark_bench.plan.v1",
+  "name": "landmark-smoke",
+  "experiment": "physical_landmark_sensorimotor_smoke",
+  "parameters": {
+    "observation_dt_s": 0.02,
+    "condition_duration_s": 2.0,
+    "chunk_observations": 10,
+    "expected_neurons": 166700,
+    "conditions": [
+      {
+        "id": "arena_light",
+        "feedback_mode": "live",
+        "motor_mode": "normal",
+        "stimulus": {"type": "landmark", "parameters": {"background": 0.0, "intensity": 1.0}}
+      },
+      {
+        "id": "sensory_dark",
+        "feedback_mode": "live",
+        "motor_mode": "normal",
+        "stimulus": {"type": "landmark", "parameters": {"background": 0.0, "intensity": 0.0}}
+      },
+      {
+        "id": "zero_motor",
+        "feedback_mode": "live",
+        "motor_mode": "zero",
+        "stimulus": {"type": "landmark", "parameters": {"background": 0.0, "intensity": 1.0}}
+      }
+    ]
+  },
+  "research": {
+    "question": "Does the complete retained graph receive geometry-derived light from the compiled cylinder, and what neural readout and body motion occur under normal, dark, and zero-motor conditions?",
+    "design": "Each condition starts from a fresh neural and body reset and evolves independently for two simulated seconds.",
+    "comparison_boundary": "Conditions can follow different body poses and retinal geometry. Their neural inputs are not treated as paired or identical.",
+    "claim_scope": "sensorimotor_pipeline_smoke",
+    "limitations": [
+      "The thorax-mounted inferred-UV ray model is not calibrated compound-eye optics.",
+      "The decoder is fixed and reads neural spike counts; it receives no goal or desired motor command.",
+      "Movement or a condition difference does not establish orientation, acquisition, learning, or natural descending-neuron motor competence."
+    ]
+  }
+}

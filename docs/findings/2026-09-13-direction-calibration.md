@@ -68,7 +68,7 @@ with the recorded source transform `30*luminance/(0.02+luminance)`, not a claim
 about calibrated fly photoreceptor physiology. No learning, body behavior,
 closed-loop orientation, or biological directional competence has been shown.
 
-Root's later world-beacon convention change should be frozen first, then tested
+The world-beacon convention change should be frozen first, then tested
 only on the reserved ±22.5°, ±67.5°, ±112.5°, and ±157.5° bearings. Nothing in
 this calibration establishes that the change will solve the positive BCI bias.
 
