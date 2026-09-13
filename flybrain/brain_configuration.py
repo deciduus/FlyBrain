@@ -1,0 +1,77 @@
+"""Apply a declared olfactory-route brain configuration to a fresh NativeBrain.
+
+The configuration plans live in benchmarks/olfactory-route-*.json and are read
+by scripts/probe_olfactory_route.py; this module lets other probes build the
+same brain from the same plan and the same rule functions, so no configuration
+is ever re-typed.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from flybrain.damped import Damping
+
+
+def _rules():
+    from scripts.probe_olfactory_route import (electrical_eln_to_eln_edges, electrical_eln_to_pn_edges,
+                                               gap_junction_pairs, load_annotations, slow_inhibition_edges)
+    return electrical_eln_to_eln_edges, electrical_eln_to_pn_edges, gap_junction_pairs, load_annotations, slow_inhibition_edges
+
+
+def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple[Damping, dict[str, Any]]:
+    """Apply weight rules, damping, gap coupling and slow inhibition from a plan to ``model``.
+
+    Returns the Damping object that must be used to step the brain, and a record
+    of what was applied (edge counts, parameters). Sign variants other than
+    ``source`` and weight scales other than 1.0 are rejected here on purpose: the
+    declared configuration uses neither.
+    """
+    eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule = _rules()
+    if plan.get("sign_variant", "source") != "source" or list(plan.get("weight_scales", [1.0])) != [1.0]:
+        raise ValueError("configure_brain supports only source signs and weight scale 1.0")
+    if plan.get("damping") is None:
+        raise ValueError("configuration plan has no damping block")
+    ids = np.asarray(model.ids)
+    graph = np.load(graph_path)
+    ptr, post = graph["ptr"], graph["post"]
+    _, _, classes = load_annotations(ROOT, ids)
+    record: dict[str, Any] = {"plan_keys": sorted(plan)}
+    edge_rule = plan.get("edge_rule")
+    if edge_rule is not None:
+        weight = float(edge_rule["weight"]) if isinstance(edge_rule, dict) else 0.0
+        name = edge_rule["name"] if isinstance(edge_rule, dict) else edge_rule
+        if name != "eln_to_pn_electrical":
+            raise ValueError("unsupported edge_rule")
+        edges = eln_pn_rule(ROOT, ids, ptr, post, classes)
+        model.weight[edges] = np.float32(weight)
+        record["eln_to_pn"] = {"edges": int(len(edges)), "weight": weight}
+    if plan.get("eln_to_eln_weight") is not None:
+        edges = eln_eln_rule(ROOT, ids, ptr, post, classes)
+        model.weight[edges] = np.float32(float(plan["eln_to_eln_weight"]))
+        record["eln_to_eln"] = {"edges": int(len(edges)), "weight": float(plan["eln_to_eln_weight"])}
+    damping = Damping(model, **plan["damping"])
+    if plan.get("gap_coupling") is not None:
+        arrays = gap_rule(ROOT, ids, ptr, post, classes, plan["gap_coupling"])
+        record["gap"] = damping.set_gap_junctions(*arrays)
+    if plan.get("slow_inhibition") is not None:
+        edges = slow_rule(ROOT, ids, ptr, post, classes)
+        record["slow_inhibition"] = damping.set_slow_inhibition(edges, float(plan["slow_inhibition"]["fraction"]),
+                                                                float(plan["slow_inhibition"]["tau_ms"]))
+    record["damping"] = damping.parameters()
+    return damping, record
+
+
+def load_configuration(path: Path) -> dict[str, Any]:
+    plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    if plan.get("schema") != "flybrain.olfactory_route_probe.v1":
+        raise ValueError("configuration must be an olfactory-route plan")
+    return plan
