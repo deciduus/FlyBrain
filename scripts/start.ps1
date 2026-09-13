@@ -8,6 +8,7 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 
 $env:FLYGYM_ASSET_CACHE_DIR = Join-Path $projectRoot ".runtime\.cache\flygym_assets"
 $env:MPLCONFIGDIR = Join-Path $projectRoot ".runtime\.cache\matplotlib"
+$env:NUMBA_CACHE_DIR = Join-Path $projectRoot ".runtime\.cache\numba"
 Set-Location -LiteralPath $projectRoot
 & $venvPython app.py
 if ($LASTEXITCODE -ne 0) {

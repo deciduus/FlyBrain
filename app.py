@@ -43,11 +43,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             self._json(200, self.server.runtime.get_state())
         elif path == "/api/frame.jpg":
-            frame = self.server.runtime.get_frame()
+            frame, frame_id = self.server.runtime.get_frame_snapshot()
             if frame is None:
                 self._json(503, {"error": "A simulation frame is not ready yet."})
             else:
-                self._bytes(200, frame, "image/jpeg", cache=False)
+                self._bytes(
+                    200,
+                    frame,
+                    "image/jpeg",
+                    cache=False,
+                    extra_headers={"X-Frame-Id": str(frame_id)},
+                )
         elif path == "/api/info":
             self._json(200, self._runtime_info())
         elif path in STATIC_FILES:
@@ -124,6 +130,12 @@ class Handler(BaseHTTPRequestHandler):
             },
             "control_semantics": "Selecting idle/forward/left/right also resumes; reset pauses at idle.",
             "compute": "MuJoCo CPU physics; offscreen OpenGL renderer device not inferred.",
+            "runtime_mode": {
+                "physics_timestep_s": 0.0001,
+                "controller_rate_hz": 10000,
+                "target_frame_rate_hz": 24,
+                "pacing": "At most 1x realtime; measured rate is reported.",
+            },
             "sources": [
                 {
                     "name": "FlyGym",
@@ -142,7 +154,13 @@ class Handler(BaseHTTPRequestHandler):
         self._bytes(status, body, "application/json; charset=utf-8", cache=False)
 
     def _bytes(
-        self, status: int, body: bytes, content_type: str, *, cache: bool
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        *,
+        cache: bool,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -150,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "public, max-age=300" if cache else "no-store")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         if content_type.startswith("text/html"):
             self.send_header(
                 "Content-Security-Policy",

@@ -2,6 +2,39 @@
 
 Recorded September 12, 2026. This is a small compatibility and repeatability probe, not a production capacity benchmark.
 
+## Real-time revision
+
+The numerical controller is now compiled with Numba 0.67.0 and the observation reader caches model indices. Physics and controller updates both retain the original 0.0001-second timestep. No physics steps, sensory corrections, or gait cycles were removed to obtain the speedup. The adapted kernel is specialized to the pinned FlyGym 2.1 default controller configuration.
+
+`scripts/runtime_probe/benchmark_optimized.py` compares upstream and optimized implementations in the same process, using a fresh seeded simulation for each 0.5-second trial. These timings exclude rendering and initial model construction. Compilation is warmed with the actual runtime input layout before the timer starts; the first such warm call in this run took 0.255 seconds.
+
+| Control | Upstream speed | Optimized speed | Compute speedup |
+| --- | ---: | ---: | ---: |
+| Forward | 0.094x | 1.212x | 12.87x |
+| Left | 0.090x | 1.186x | 13.14x |
+| Right | 0.095x | 1.374x | 14.53x |
+| Idle | 0.112x | 1.353x | 12.06x |
+
+A repeated optimized forward trial achieved 1.437x and reproduced the prior optimized endpoint exactly. The largest upstream-versus-optimized endpoint difference across the four controls was below 2.9e-11 mm. These are short trajectories, not proof of long-horizon equivalence under every perturbation.
+
+The focused comparison test also exercises 600 randomized observation steps, including retraction, stumbling, asymmetric drive, and negative drive. Every-step joint outputs agree within 2e-12 and adhesion flags agree exactly; final oscillator and correction states are compared as well. Cached physical observations are checked against upstream extraction. Raw benchmark data: `outputs/probe/optimized_benchmark.json`; test source: `tests/test_fast_controller.py`.
+
+The live service targets at most real time and publishes renderer frames at up to 24 Hz; the viewer checks for new frames at up to 20 Hz. Monotonic frame IDs let the viewer skip unchanged paused images. These are configured ceilings, not measured delivered frame rates. Active wall time includes pacing and excludes paused intervals. The revised trial cap is 30 simulated seconds or 60 active wall seconds.
+
+### Live service measurement
+
+A separate external stopwatch check covered 5.032 wall seconds with rendering active. The simulator advanced 4.895 seconds: **0.9728x real time**, while the API reported 0.9732x. The difference was 0.0004. It published 108 frames, approximately **21.46 frames per second**, at 640x480; browser display can be lower because its polling ceiling is 20 Hz. The sampled control acknowledgement took 1.92 milliseconds. This is one short local sample, not a latency percentile or capacity guarantee.
+
+The process used 5.109 CPU seconds during that interval, approximately one logical CPU core, and 336.7 MB resident memory. On this 32-logical-CPU machine that CPU-time ratio is approximately 3.17% of aggregate logical CPU capacity. It is not a measure of single-thread headroom on the future host. GPU utilization and VRAM allocation were not measured.
+
+Pause kept the published frame ID unchanged; its JPEG response header matched that ID. Reset increased the ID monotonically and restored paused/idle state with zero simulated time and displacement. Raw data: `outputs/probe/live_runtime_benchmark.json`.
+
+The refreshed browser also completed a 30-second simulated forward trial at a displayed 1.00x, showed the terminal trial state, and re-enabled controls after reset. This longer UI observation is distinct from the externally timed five-second service sample.
+
+An additional left-turn trial was paused at 28.8 simulated seconds. Its time, displacement, and displayed image URL remained unchanged during the subsequent paused observation; reset then restored zero time and displacement. The final viewer screenshot is saved locally as `outputs/browser/fly-realtime.png`.
+
+The environment and first-prototype measurements below are retained as historical baseline evidence. They do not describe the optimized controller's current speed.
+
 ## Environment
 
 - Windows x64; AMD Ryzen AI Max+ 395, 32 logical CPUs.

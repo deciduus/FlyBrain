@@ -19,9 +19,9 @@ os.environ.setdefault("MPLCONFIGDIR", str(CACHE_ROOT / "matplotlib"))
 
 SEED = 0
 CAMERA_RESOLUTION = (480, 640)
-FRAME_INTERVAL_WALL_S = 1 / 8
-MAX_SIM_TIME_S = 3.0
-MAX_ACTIVE_WALL_TIME_S = 45.0
+FRAME_INTERVAL_WALL_S = 1 / 24
+MAX_SIM_TIME_S = 30.0
+MAX_ACTIVE_WALL_TIME_S = 60.0
 PHYSICS_STEPS_PER_BATCH = 25
 
 
@@ -60,6 +60,7 @@ class FlyRuntime:
             "seed": SEED,
             "trial_complete": False,
             "pause_reason": "reset",
+            "frame_id": 0,
         }
         self._sim = None
         self._fly = None
@@ -71,7 +72,10 @@ class FlyRuntime:
         self._trial_time_origin = 0.0
         self._trial_position_origin = None
         self._active_wall_s = 0.0
+        self._active_segment_start = None
         self._last_frame_wall = 0.0
+        self._reader = None
+        self._signals = None
 
     def start(self) -> None:
         CACHE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -88,6 +92,10 @@ class FlyRuntime:
     def get_frame(self) -> bytes | None:
         with self._lock:
             return self._frame_jpeg
+
+    def get_frame_snapshot(self) -> tuple[bytes | None, int]:
+        with self._lock:
+            return self._frame_jpeg, self._state["frame_id"]
 
     def command(self, payload: dict[str, Any], timeout: float = 4.5) -> dict[str, Any]:
         with self._lock:
@@ -136,12 +144,15 @@ class FlyRuntime:
     def _initialize(self) -> None:
         import mujoco
         import numpy as np
+        from flybrain.controller import (
+            FastHybridTurningController,
+            FastObservationReader,
+        )
         from flygym import Simulation
         from flygym.anatomy import BodySegment, ContactBodiesPreset
         from flygym.compose import FlatGroundWorld
         from flygym.utils.math import Rotation3D
         from flygym_demo.complex_terrain import (
-            HybridTurningController,
             PreprogrammedSteps,
             make_locomotion_fly,
         )
@@ -169,10 +180,13 @@ class FlyRuntime:
             width=CAMERA_RESOLUTION[1],
         )
         preprogrammed = PreprogrammedSteps()
-        controller = HybridTurningController(
+        controller = FastHybridTurningController(
             timestep=sim.timestep,
             preprogrammed_steps=preprogrammed,
         )
+        reader = FastObservationReader(sim, fly)
+        controller.step(np.array([1.0, 1.0]), *reader.read())
+        controller.reset(seed=SEED)
         thorax_idx = fly.get_bodysegs_order().index(BodySegment("c_thorax"))
 
         self._fly = fly
@@ -183,29 +197,35 @@ class FlyRuntime:
         self._sim = sim
         self._renderer = renderer
         self._controller = controller
+        self._reader = reader
         self._preprogrammed = preprogrammed
         self._thorax_idx = thorax_idx
+        self._signals = {
+            "idle": np.array([0.0, 0.0]),
+            "forward": np.array([1.0, 1.0]),
+            # The signal order is left-side, right-side CPG amplitude. Driving the
+            # right side harder produces +Y/left motion in the fixed-seed probe.
+            "left": np.array([0.4, 1.2]),
+            "right": np.array([1.2, 0.4]),
+        }
         self._reset_trial()
         # Ready means a real frame is already available, not merely that imports worked.
         with self._lock:
             self._state["status"] = "ready"
 
     def _reset_trial(self) -> None:
-        from flygym_demo.complex_terrain import LocomotionAction, apply_locomotion_action
-
         sim = self._sim
-        fly = self._fly
         sim.reset()
         self._controller.reset(seed=SEED)
-        initial_action = LocomotionAction(
-            joint_angles=self._preprogrammed.default_pose,
-            adhesion_onoff=self._np.ones(6, dtype=bool),
+        self._reader.apply(
+            self._preprogrammed.default_pose,
+            self._np.ones(6, dtype=bool),
         )
-        apply_locomotion_action(sim, fly.name, initial_action)
         sim.warmup()
         self._trial_time_origin = float(sim.mj_data.time)
         self._trial_position_origin = self._position().copy()
         self._active_wall_s = 0.0
+        self._active_segment_start = None
         self._last_frame_wall = 0.0
         self._publish_frame(force=True)
         self._publish_state(
@@ -216,40 +236,32 @@ class FlyRuntime:
         )
 
     def _advance_batch(self) -> None:
-        from flygym_demo.complex_terrain import (
-            HybridControllerObservation,
-            apply_locomotion_action,
-        )
+        signal = self._signals[self.get_state()["control"]]
 
-        signal = {
-            "idle": self._np.array([0.0, 0.0]),
-            "forward": self._np.array([1.0, 1.0]),
-            # The signal order is left-side, right-side CPG amplitude. Driving the
-            # right side harder produces +Y/left motion in the fixed-seed probe.
-            "left": self._np.array([0.4, 1.2]),
-            "right": self._np.array([1.2, 0.4]),
-        }[self.get_state()["control"]]
-
-        started = time.perf_counter()
         for _ in range(PHYSICS_STEPS_PER_BATCH):
-            obs = HybridControllerObservation.from_sim(self._sim, self._fly.name)
-            action = self._controller.step(signal, obs)
-            apply_locomotion_action(self._sim, self._fly.name, action)
+            observation = self._reader.read()
+            joint_angles, adhesion = self._controller.step(signal, *observation)
+            self._reader.apply(joint_angles, adhesion)
             self._sim.step()
         sim_time = float(self._sim.mj_data.time) - self._trial_time_origin
         hits_sim_limit = sim_time >= MAX_SIM_TIME_S
         self._publish_frame(force=hits_sim_limit)
-        self._active_wall_s += time.perf_counter() - started
         sim_time = float(self._sim.mj_data.time) - self._trial_time_origin
+        # When compute is faster than the model clock, wait just enough to present
+        # real simulated seconds as real wall seconds. Falling behind remains visible.
+        active_wall_s = self._current_active_wall()
+        lead_s = sim_time - active_wall_s
+        if lead_s > 0.001:
+            time.sleep(lead_s - 0.0005)
+            active_wall_s = self._current_active_wall()
         auto_pause = (
             sim_time >= MAX_SIM_TIME_S
-            or self._active_wall_s >= MAX_ACTIVE_WALL_TIME_S
+            or active_wall_s >= MAX_ACTIVE_WALL_TIME_S
         )
         if auto_pause and not hits_sim_limit:
-            started = time.perf_counter()
             self._publish_frame(force=True)
-            self._active_wall_s += time.perf_counter() - started
         if auto_pause:
+            self._end_active_segment()
             self._publish_state(
                 paused=True, trial_complete=True, pause_reason="trial_limit"
             )
@@ -257,7 +269,7 @@ class FlyRuntime:
             self._publish_state()
 
     def _position(self):
-        return self._sim.get_body_positions(self._fly.name)[self._thorax_idx]
+        return self._sim.mj_data.xpos[self._reader.thorax_id]
 
     def _publish_state(
         self,
@@ -270,7 +282,8 @@ class FlyRuntime:
         position = self._position()
         sim_time = max(0.0, float(self._sim.mj_data.time) - self._trial_time_origin)
         distance = float(self._np.linalg.norm(position[:2] - self._trial_position_origin[:2]))
-        rtf = sim_time / self._active_wall_s if self._active_wall_s > 0 else 0.0
+        active_wall_s = self._current_active_wall()
+        rtf = sim_time / active_wall_s if active_wall_s > 0 else 0.0
         with self._lock:
             if paused is not None:
                 self._state["paused"] = paused
@@ -282,7 +295,7 @@ class FlyRuntime:
                 self._state["pause_reason"] = pause_reason
             self._state.update(
                 sim_time_s=sim_time,
-                wall_time_s=self._active_wall_s,
+                wall_time_s=active_wall_s,
                 real_time_factor=rtf,
                 fly_position_mm=[float(x) for x in position],
                 distance_mm=distance,
@@ -301,6 +314,7 @@ class FlyRuntime:
         self._last_frame_wall = now
         with self._lock:
             self._frame_jpeg = out.getvalue()
+            self._state["frame_id"] += 1
 
     def _drain_commands(self) -> None:
         while True:
@@ -318,10 +332,12 @@ class FlyRuntime:
             action = command.payload.get("action")
             if action == "pause":
                 self._publish_frame(force=True)
+                self._end_active_segment()
                 self._publish_state(paused=True, pause_reason="user")
             elif action == "resume":
                 if self.get_state()["trial_complete"]:
                     raise ValueError("Trial complete; reset to begin again.")
+                self._start_active_segment()
                 self._publish_state(paused=False, pause_reason="running")
             elif action == "reset":
                 self._reset_trial()
@@ -337,6 +353,7 @@ class FlyRuntime:
                 if self.get_state()["trial_complete"]:
                     raise ValueError("Trial complete; reset to begin again.")
                 # Selecting a locomotion control starts the trial immediately.
+                self._start_active_segment()
                 self._publish_state(
                     paused=False, control=control, pause_reason="running"
                 )
@@ -347,6 +364,20 @@ class FlyRuntime:
             command.error = exc
         finally:
             command.done.set()
+
+    def _current_active_wall(self) -> float:
+        if self._active_segment_start is None:
+            return self._active_wall_s
+        return self._active_wall_s + time.perf_counter() - self._active_segment_start
+
+    def _start_active_segment(self) -> None:
+        if self._active_segment_start is None:
+            self._active_segment_start = time.perf_counter()
+
+    def _end_active_segment(self) -> None:
+        if self._active_segment_start is not None:
+            self._active_wall_s += time.perf_counter() - self._active_segment_start
+            self._active_segment_start = None
 
     def _fail_pending(self, exc: Exception) -> None:
         while True:

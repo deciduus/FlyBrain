@@ -28,13 +28,15 @@ Dependencies and model caches live under `.runtime`. Initial model setup may dow
 2. Select **Rest** to stop driving the locomotion controller while physics continues, or **Pause simulation** to freeze simulation time.
 3. Select **Reset trial** to return to the same starting state, paused and resting, with controller seed 0.
 
-The measured distance is horizontal displacement from the starting point, not path length. Equal forward drive can still drift sideways. The initial baseline runs in slow motion; the displayed simulation-speed factor reports measured progress rather than assuming real-time playback.
+The measured distance is horizontal displacement from the starting point, not path length. Equal forward drive can still drift sideways. The optimized runtime targets real time; the displayed simulation-speed factor reports measured progress and can fall below 1x when the machine cannot keep up.
 
-Trials automatically pause at the configured time limit to bound unattended work. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly.
+Trials automatically pause after 30 simulated seconds or 60 active wall seconds to bound unattended work. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly. Initial loading includes warming the compiled controller so its first action does not trigger compilation.
 
 ## What has been measured
 
-Forward, left, right, and idle cues produced finite physical movement. Repeated 0.5-second forward trials returned identical endpoints after reset. The initial loop ran at approximately 0.054-0.059 times real time; a separate short profile put most of its cost in the controller implementation and recorded roughly 290 MB process resident memory. These are small local measurements, not deployment capacity or VRAM measurements.
+The revised controller keeps the original physics and controller timestep and reaches 1.19-1.44 times real time in short unrendered trials, approximately 12-15 times faster than the upstream implementation measured in the same process. Upstream and optimized endpoints differ by less than 2.9e-11 mm across the tested forward, left, right, and idle trials; repeated optimized resets reproduce the forward endpoint exactly. Live rendering and pacing have separate costs. These are local measurements, not deployment capacity or VRAM measurements.
+
+A five-second live service check measured **0.97x real time** and approximately **21 rendered frames per second** at 640x480, using roughly one logical CPU core and 337 MB process memory. The browser checks for new frames at up to 20 Hz. GPU memory use remains unmeasured.
 
 See [runtime evidence](docs/runtime-evidence.md), [experiment design](docs/first-experiment.md), and [component provenance](docs/provenance.md). To reproduce the movement probe:
 
@@ -58,7 +60,9 @@ The first scene exposes locomotion cues and repeatable trials. Food placement, s
 
 Treat connectome-based behavior as a specific feature to investigate. Clearly distinguish a physics model, a conventional trained controller, a connectome-based controller, and a replay. Label learning only when an actual learning process is running; moving or firing neurons alone does not establish learning.
 
-The immediate next scientific decision is which neural pathway and input/output experiment to investigate. A measured body-and-controller baseline gives that later experiment a point of comparison.
+The research priority is a biologically grounded brain/controller coupled to sensing and a body. Walking is supporting machinery. The next scientific decision is which neural pathway and input/output experiment to investigate, including what is measured biology, assumed dynamics, inherited motor skill, and actual learning.
+
+See [next experiments](docs/next-experiments.md) for the brain-first direction, a minimal sensory/action harness, candidate circuit research, and connections to the earlier biomimicry inquiry. Transfer into a software-agent harness is an exploratory branch; no brain model or Ergod adapter has been implemented yet.
 
 ## Stack and remaining candidates
 

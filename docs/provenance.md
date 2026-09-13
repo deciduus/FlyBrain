@@ -11,6 +11,8 @@ Reviewed September 12, 2026 against the packages installed in `.runtime/flygym`.
 
 The baseline imports the installed upstream implementations. A coupled-oscillator controller supplies 42 active leg degree-of-freedom targets, seven per leg. It does not reconstruct the fly's full nervous system.
 
+The real-time revision adds `flybrain/controller.py`, a locally adapted implementation of FlyGym 2.1's `flygym_demo.complex_terrain` controller. It compiles the numerical work and caches model lookups while preserving the original timestep, equations, stepping data, and correction rules. It is specialized to the default six-leg NeuroMechFly configuration, not a general replacement for every upstream controller option. The upstream Apache-2.0 license is retained in `third_party/FlyGym-LICENSE.txt`. Numerical comparisons and performance results belong in the runtime evidence, separately from biological validity.
+
 `PreprogrammedSteps` loads the package's `single_steps_untethered.pkl`. Its metadata refers to `data/3D_pose_alfie/clean_3d_best_ventral_best_side.csv`. This is recorded motion used as a stepping template, not a learned policy trained in this project. The probe did not audit an independent license for the original recording referenced by that metadata; review the selected motion data's provenance before commercial distribution.
 
 The package-level license screen is not a completed audit of every downloaded mesh, motion recording, transitive dependency, or future model checkpoint. Installed package license texts remain in their distribution metadata directories. No third-party ownership or endorsement is implied by the Ergod Fly working name.
