@@ -86,8 +86,10 @@ def main() -> int:
     parser.add_argument("--targets", type=float, nargs="+", default=[0.782, 0.605],
                         help="n-weighted mean of Seki Table 1 (0.782) and the least adapting class (0.605)")
     parser.add_argument("--tau", type=float, nargs="+", default=[500.0, 200.0, 1000.0])
+    parser.add_argument("--initial-rate", type=float, default=30.0,
+                        help="unadapted firing rate the constant current is set to (Hz)")
     args = parser.parse_args()
-    results = [fit_b(target, tau) for target in args.targets for tau in args.tau]
+    results = [fit_b(target, tau, args.initial_rate) for target in args.targets for tau in args.tau]
     print(json.dumps(results, indent=2))
     return 0
 

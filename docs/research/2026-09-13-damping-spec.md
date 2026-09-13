@@ -155,3 +155,15 @@ acetylcholine; ALPN targets for the first, ALLN-acetylcholine targets for
 the second). Source signs, Seki-fitted adaptation (b 0.230, 500 ms), no
 depression. Control: eLN-to-eLN zero. Graphical estimates carry about
 plus or minus 50 percent; this is recorded, not tuned.
+
+## Adaptation refit to the coupled cells' own recordings, September 13, 2026
+
+Written before the run. Huang et al. 2010 Figure 1 (user-supplied PDF, image
+inspected): type I krasavietz eLNs, the electrically coupled ones, respond to
+a step current with initial spike frequency about 65 Hz in the first 150 ms
+(Fig. 1C, n = 52, graphical median), a burst of roughly 10 spikes, then sparse
+spiking of roughly 7 Hz for the rest of the step (Fig. 1A trace, graphical).
+The Seki ratio fit at 30 Hz under-constrains this. A two-feature grid over
+(tau, b) with one isolated model cell at 65 Hz initial rate gives tau 1400 ms,
+b 0.5: 8 spikes in 150 ms and 10 Hz late. Declared as the universal
+adaptation for the next run, with the measured gap coupling and spikelets.
