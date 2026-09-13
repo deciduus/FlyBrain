@@ -2,6 +2,8 @@
 
 Recorded September 12, 2026. This is a small compatibility and repeatability probe, not a production capacity benchmark.
 
+The later [live-observation revision](observability.md) adds direct body/leg readings and saved-report access. It records current performance with and without live-page polling; the measurements below retain their original conditions.
+
 ## Real-time revision
 
 The numerical controller is now compiled with Numba 0.67.0 and the observation reader caches model indices. Physics and controller updates both retain the original 0.0001-second timestep. No physics steps, sensory corrections, or gait cycles were removed to obtain the speedup. The adapted kernel is specialized to the pinned FlyGym 2.1 default controller configuration.

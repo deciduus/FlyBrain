@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from io import BytesIO
 import os
@@ -61,6 +62,7 @@ class FlyRuntime:
             "trial_complete": False,
             "pause_reason": "reset",
             "frame_id": 0,
+            "observability": None,
         }
         self._sim = None
         self._fly = None
@@ -75,6 +77,7 @@ class FlyRuntime:
         self._active_segment_start = None
         self._last_frame_wall = 0.0
         self._reader = None
+        self._observer = None
         self._signals = None
 
     def start(self) -> None:
@@ -87,7 +90,12 @@ class FlyRuntime:
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
-            return dict(self._state)
+            return copy.deepcopy(self._state)
+
+    def _state_value(self, key: str) -> Any:
+        """Read one immutable state value without copying observability payloads."""
+        with self._lock:
+            return self._state[key]
 
     def get_frame(self) -> bytes | None:
         with self._lock:
@@ -121,7 +129,7 @@ class FlyRuntime:
         try:
             self._initialize()
             while not self._stop.is_set():
-                if self.get_state()["paused"]:
+                if self._state_value("paused"):
                     try:
                         command = self._commands.get(timeout=0.05)
                     except Empty:
@@ -130,7 +138,7 @@ class FlyRuntime:
                     continue
 
                 self._drain_commands()
-                if self.get_state()["paused"]:
+                if self._state_value("paused"):
                     continue
                 self._advance_batch()
         except Exception as exc:
@@ -148,6 +156,7 @@ class FlyRuntime:
             FastHybridTurningController,
             FastObservationReader,
         )
+        from flybrain.observations import SimulatorStateObserver
         from flygym import Simulation
         from flygym.anatomy import BodySegment, ContactBodiesPreset
         from flygym.compose import FlatGroundWorld
@@ -198,6 +207,7 @@ class FlyRuntime:
         self._renderer = renderer
         self._controller = controller
         self._reader = reader
+        self._observer = SimulatorStateObserver(sim, fly, reader, controller)
         self._preprogrammed = preprogrammed
         self._thorax_idx = thorax_idx
         self._signals = {
@@ -227,16 +237,18 @@ class FlyRuntime:
         self._active_wall_s = 0.0
         self._active_segment_start = None
         self._last_frame_wall = 0.0
+        self._observer.begin_trial()
         self._publish_frame(force=True)
         self._publish_state(
             paused=True,
             control="idle",
             trial_complete=False,
             pause_reason="reset",
+            force_observation=True,
         )
 
     def _advance_batch(self) -> None:
-        signal = self._signals[self.get_state()["control"]]
+        signal = self._signals[self._state_value("control")]
 
         for _ in range(PHYSICS_STEPS_PER_BATCH):
             observation = self._reader.read()
@@ -263,7 +275,10 @@ class FlyRuntime:
         if auto_pause:
             self._end_active_segment()
             self._publish_state(
-                paused=True, trial_complete=True, pause_reason="trial_limit"
+                paused=True,
+                trial_complete=True,
+                pause_reason="trial_limit",
+                force_observation=True,
             )
         else:
             self._publish_state()
@@ -278,12 +293,16 @@ class FlyRuntime:
         control: str | None = None,
         trial_complete: bool | None = None,
         pause_reason: str | None = None,
+        force_observation: bool = False,
     ) -> None:
         position = self._position()
         sim_time = max(0.0, float(self._sim.mj_data.time) - self._trial_time_origin)
         distance = float(self._np.linalg.norm(position[:2] - self._trial_position_origin[:2]))
         active_wall_s = self._current_active_wall()
         rtf = sim_time / active_wall_s if active_wall_s > 0 else 0.0
+        observability = self._observer.sample(
+            sim_time, force=force_observation
+        )
         with self._lock:
             if paused is not None:
                 self._state["paused"] = paused
@@ -299,6 +318,7 @@ class FlyRuntime:
                 real_time_factor=rtf,
                 fly_position_mm=[float(x) for x in position],
                 distance_mm=distance,
+                observability=observability,
             )
 
     def _publish_frame(self, *, force: bool) -> None:
@@ -333,12 +353,16 @@ class FlyRuntime:
             if action == "pause":
                 self._publish_frame(force=True)
                 self._end_active_segment()
-                self._publish_state(paused=True, pause_reason="user")
+                self._publish_state(
+                    paused=True, pause_reason="user", force_observation=True
+                )
             elif action == "resume":
-                if self.get_state()["trial_complete"]:
+                if self._state_value("trial_complete"):
                     raise ValueError("Trial complete; reset to begin again.")
                 self._start_active_segment()
-                self._publish_state(paused=False, pause_reason="running")
+                self._publish_state(
+                    paused=False, pause_reason="running", force_observation=True
+                )
             elif action == "reset":
                 self._reset_trial()
             elif action == "control":
@@ -350,12 +374,15 @@ class FlyRuntime:
                     "right",
                 }:
                     raise ValueError("Unknown control. Use idle, forward, left, or right.")
-                if self.get_state()["trial_complete"]:
+                if self._state_value("trial_complete"):
                     raise ValueError("Trial complete; reset to begin again.")
                 # Selecting a locomotion control starts the trial immediately.
                 self._start_active_segment()
                 self._publish_state(
-                    paused=False, control=control, pause_reason="running"
+                    paused=False,
+                    control=control,
+                    pause_reason="running",
+                    force_observation=True,
                 )
             else:
                 raise ValueError("Unknown action. Use pause, resume, reset, or control.")

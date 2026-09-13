@@ -27,6 +27,8 @@ Two plans are supplied:
 
 Use `--output-root PATH` on `run` and `list` for a separate collection. Keep that directory dedicated to bench attempts. These headless runs use CPU physics and run independently of the viewer. Execute one suite at a time when measuring performance; the running viewer and other applications can affect wall-clock measurements.
 
+The local viewer's **Recorded runs** panel reads the default `outputs/bench` collection, showing the latest four attempts, execution status, trial count, technical checks, and research-note count. It refreshes approximately every five seconds. **Open saved report** displays the original report with the latest ten appended notes. Custom output roots remain available through the CLI. The browser panel does not run experiments or treat the live session as recorded evidence.
+
 The earlier `scripts/runtime_probe/probe_controller_interventions.py` command remains a wrapper for the reference plan. It now writes a unique bench attempt. The historical `outputs/probe/controller_interventions.json` is retained as the original evidence.
 
 ## What an attempt retains

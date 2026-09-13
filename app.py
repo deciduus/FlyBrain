@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flybrain.runtime import FlyRuntime
+from flybrain.bench_view import BenchOverview
 
 
 HOST = "127.0.0.1"
@@ -20,6 +21,7 @@ STATIC_FILES = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/bench-report.css": ("bench-report.css", "text/css; charset=utf-8"),
 }
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -30,6 +32,7 @@ class FlyBrainServer(ThreadingHTTPServer):
     def __init__(self, address, handler, runtime: FlyRuntime):
         super().__init__(address, handler)
         self.runtime = runtime
+        self.bench = BenchOverview()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,6 +59,16 @@ class Handler(BaseHTTPRequestHandler):
                 )
         elif path == "/api/info":
             self._json(200, self._runtime_info())
+        elif path == "/api/bench":
+            self._json(200, self.server.bench.snapshot())
+        elif path.startswith("/bench/") and path.endswith("/report"):
+            run_id = path[len("/bench/"):-len("/report")]
+            try:
+                report = self.server.bench.report_html(run_id)
+            except (OSError, ValueError):
+                self._json(404, {"error": "Saved experiment report is unavailable."})
+            else:
+                self._bytes(200, report, "text/html; charset=utf-8", cache=False)
         elif path in STATIC_FILES:
             filename, content_type = STATIC_FILES[path]
             file_path = (WEB_ROOT / filename).resolve()
@@ -124,6 +137,12 @@ class Handler(BaseHTTPRequestHandler):
     def _runtime_info() -> dict:
         return {
             "model": "NeuroMechFly body, 42 position-actuated leg DOFs",
+            "capabilities": {
+                "locomotion": "Walking body with procedural leg control",
+                "wings": "Visible fixed wing geometry; no wing joints or actuators in this configuration",
+                "flight": "Not simulated; an articulated flight model is a separate experiment",
+                "sensing": "Direct simulator measurements; no calibrated biological sensory encoding",
+            },
             "versions": {
                 "flygym": importlib.metadata.version("flygym"),
                 "mujoco": importlib.metadata.version("mujoco"),

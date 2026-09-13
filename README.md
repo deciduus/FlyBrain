@@ -28,6 +28,10 @@ Dependencies and model caches live under `.runtime`. Initial model setup may dow
 2. Select **Rest** to stop driving the locomotion controller while physics continues, or **Pause simulation** to freeze simulation time.
 3. Select **Reset trial** to return to the same starting state, paused and resting, with controller seed 0.
 
+Use **Closer** for image magnification or **Expand view** for a larger observation window. Live body readings show thorax posture and six model knee angles beside their commanded targets. Grip reports the adhesion command, not confirmed ground contact. The observer reads existing simulator state without choosing actions or learning; the [signal audit](docs/proprioception-audit.md) explains the biological motivation and its limits.
+
+The **Recorded runs** panel opens saved benchmark reports and appended research notes. Those records describe separate experiments; moving the live fly does not create a saved bench run.
+
 The measured distance is horizontal displacement from the starting point, not path length. Equal forward drive can still drift sideways. The optimized runtime targets real time; the displayed simulation-speed factor reports measured progress and can fall below 1x when the machine cannot keep up.
 
 Trials automatically pause after 30 simulated seconds or 60 active wall seconds to bound unattended work. Reset starts a new trial. The browser displays initialization or connection failures explicitly rather than substituting a prerecorded fly. Initial loading includes warming the compiled controller so its first action does not trigger compilation.
@@ -36,7 +40,7 @@ Trials automatically pause after 30 simulated seconds or 60 active wall seconds 
 
 The revised controller keeps the original physics and controller timestep and reaches 1.19-1.44 times real time in short unrendered trials, approximately 12-15 times faster than the upstream implementation measured in the same process. Upstream and optimized endpoints differ by less than 2.9e-11 mm across the tested forward, left, right, and idle trials; repeated optimized resets reproduce the forward endpoint exactly. Live rendering and pacing have separate costs. These are local measurements, not deployment capacity or VRAM measurements.
 
-A five-second live service check measured **0.97x real time** and approximately **21 rendered frames per second** at 640x480, using roughly one logical CPU core and 337 MB process memory. The browser checks for new frames at up to 20 Hz. GPU memory use remains unmeasured.
+A five-second live service check measured **0.97x real time** and approximately **21 rendered frames per second** at 640x480. After adding the observation view, short checks measured **0.82x with the live page open** and **0.99x while viewing a static report**, with about 21 published frames per second and 343 MiB process memory. These viewing conditions affect workload; this is not an isolated observer-cost comparison. The browser checks for new frames at up to 20 Hz. GPU memory use remains unmeasured. See the [observation evidence](docs/observability.md) for the measurements and limits.
 
 See [runtime evidence](docs/runtime-evidence.md), [experiment design](docs/first-experiment.md), and [component provenance](docs/provenance.md). To reproduce the movement probe:
 
@@ -67,6 +71,8 @@ The [research branch map](docs/research-branches.md) establishes three direction
 3. **Alien scientist / space chemist: exploratory.** Keep an imaginative research direction spanning astrobiology, biochemistry, materials, propulsion, and novel engineering, with explicit hypotheses and checkable calculations or experiments.
 
 The active [controller research protocol](docs/controller-research.md) separates our causal tests from causal reasoning by the controller, and specifies what an executable active-inference model would need. The current gait remains supporting machinery; no brain model or Ergod adapter is implemented.
+
+Wings are part of the natural-capability direction. They are fixed geometry in the current walking model. The [wing-control roadmap](docs/wing-control-roadmap.md) identifies FlyBody as a candidate flight reference and separates wing mechanics, air forces, sensory feedback, and learned control. Its first proposed test measures wing/force response before attempting stabilization; flight is not implemented here yet.
 
 See [next experiments](docs/next-experiments.md) for the broader brain-first rationale, candidate circuits, and connections to the earlier biomimicry inquiry.
 

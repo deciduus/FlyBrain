@@ -10,79 +10,61 @@
   <body>
     <main class="station-shell">
       <header class="masthead">
-        <div>
-          <p class="eyebrow">Field station 01</p>
-          <h1>Ergod Fly</h1>
-          <p class="lede">A personal fly playground for watching and steering one simulated animal.</p>
-        </div>
-        <div class="connection" aria-live="polite">
-          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
-          <span id="status-text">Connecting to the experiment…</span>
-        </div>
+        <div class="brand-line"><p class="eyebrow">Field station 01</p><h1>Ergod Fly</h1><p class="lede">A personal window into one simulated fly.</p></div>
+        <div class="connection" aria-live="polite"><span id="status-dot" class="status-dot" aria-hidden="true"></span><span id="status-text">Connecting to the experiment…</span></div>
       </header>
 
       <section class="scene-card" aria-labelledby="scene-heading">
         <div class="scene-heading">
-          <div>
-            <p class="eyebrow">Observation window</p>
-            <h2 id="scene-heading">Current simulation frame</h2>
+          <div><p class="eyebrow">Observation window</p><h2 id="scene-heading">Current simulation frame</h2></div>
+          <div class="scene-tools" aria-label="Frame display controls">
+            <button id="fit-button" class="tool-button" type="button" aria-pressed="true">Fit</button>
+            <button id="closer-button" class="tool-button" type="button" aria-pressed="false">Closer</button>
+            <button id="expand-button" class="tool-button tool-primary" type="button" aria-pressed="false">Expand view</button>
+            <button id="focus-pause-button" class="tool-button focus-pause" type="button">Pause simulation</button>
           </div>
           <p id="scene-caption" class="scene-caption" aria-live="polite">Waiting for the simulator.</p>
         </div>
         <div id="scene-stage" class="scene-stage is-empty" aria-busy="true">
           <img id="simulation-frame" alt="Latest rendered frame of the simulated fly experiment" hidden />
-          <div id="scene-empty" class="scene-empty">
-            <span class="specimen-mark" aria-hidden="true">✦</span>
-            <p id="scene-empty-text">The observation window will appear when the local simulator is ready.</p>
-          </div>
+          <div id="scene-empty" class="scene-empty"><span class="specimen-mark" aria-hidden="true">✦</span><p id="scene-empty-text">The observation window will appear when the local simulator is ready.</p></div>
+          <p class="display-note">Image magnification</p>
         </div>
       </section>
 
-      <section class="workbench" aria-label="Experiment controls and readings">
-        <div class="control-card">
-          <div class="section-intro">
-            <p class="eyebrow">Experiment control</p>
-            <h2>Set a locomotion cue</h2>
-            <p>Choosing a direction resumes the simulation. Rest leaves it running with an idle controller; Pause stops time explicitly.</p>
-          </div>
+      <section class="control-strip" aria-label="Experiment controls and live readings">
+        <div class="control-panel">
+          <div class="compact-heading"><div><p class="eyebrow">Experiment control</p><h2>Locomotion cue</h2></div><p>Direction resumes; Rest is idle; Pause freezes time.</p></div>
           <div id="control-buttons" class="control-grid" role="group" aria-label="Locomotion cue">
-            <button type="button" data-control="forward">Walk straight</button>
-            <button type="button" data-control="left">Curve left</button>
-            <button type="button" data-control="right">Curve right</button>
-            <button type="button" data-control="idle">Rest</button>
+            <button type="button" data-control="forward">Walk straight</button><button type="button" data-control="left">Curve left</button><button type="button" data-control="right">Curve right</button><button type="button" data-control="idle">Rest</button>
           </div>
-          <div class="session-actions">
-            <button id="pause-button" class="button-secondary" type="button">Pause simulation</button>
-            <button id="reset-button" class="button-quiet" type="button">Reset trial</button>
-          </div>
+          <div class="session-actions"><button id="pause-button" class="button-secondary" type="button">Pause simulation</button><button id="reset-button" class="button-quiet" type="button">Reset trial</button></div>
           <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
         </div>
-
-        <aside class="readings-card" aria-labelledby="readings-heading">
-          <p class="eyebrow">Live readings</p>
-          <h2 id="readings-heading">Trial notes</h2>
-          <dl class="metrics">
-            <div><dt>Sim time</dt><dd id="metric-time">—</dd></div>
-            <div><dt>From start</dt><dd id="metric-distance">—</dd></div>
-            <div><dt>Simulation speed</dt><dd id="metric-rtf">—</dd></div>
-          </dl>
+        <aside class="readings-panel" aria-labelledby="readings-heading">
+          <p class="eyebrow">Live readings</p><h2 id="readings-heading">Trial notes</h2>
+          <dl class="metrics"><div><dt>Sim time</dt><dd id="metric-time">—</dd></div><div><dt>From start</dt><dd id="metric-distance">—</dd></div><div><dt>Simulation speed</dt><dd id="metric-rtf">—</dd></div></dl>
           <p class="metric-note">1× = real time</p>
-          <dl class="method-notes">
-            <div><dt>Physics</dt><dd id="physics-label">—</dd></div>
-            <div><dt>Controller</dt><dd id="controller-label">—</dd></div>
-            <div><dt>Connectome</dt><dd>Not loaded · learning off</dd></div>
-          </dl>
+          <dl class="method-notes"><div><dt>Physics</dt><dd id="physics-label">—</dd></div><div><dt>Controller</dt><dd id="controller-label">—</dd></div><div><dt>Brain</dt><dd>Not loaded · learning off</dd></div></dl>
         </aside>
       </section>
 
-      <details class="about-card">
-        <summary>About this experiment</summary>
-        <div class="about-content">
-          <p>Local experiment. Procedural locomotion; no brain model is loaded yet.</p>
-          <p id="source-links">Framework: <a href="https://neuromechfly.org/" target="_blank" rel="noreferrer">FlyGym / NeuroMechFly</a>.</p>
-          <p id="runtime-details" class="runtime-details" hidden></p>
-        </div>
-      </details>
+      <section class="observatory-grid" aria-label="Live body observations and saved benchmark">
+        <section class="observability-card" aria-labelledby="observability-heading">
+          <div class="card-heading"><div><p class="eyebrow">Live body observations</p><h2 id="observability-heading">Posture and leg commands</h2></div><p id="observation-status" class="data-status">Waiting for runtime observations</p></div>
+          <div class="body-readings">
+            <dl><div><dt>Body tilt</dt><dd id="body-tilt">—</dd></div><div><dt>Body height</dt><dd id="body-height">—</dd></div></dl>
+            <div class="tilt-trace-wrap"><p class="trace-label">Recent tilt <span id="tilt-trace-value">—</span></p><svg id="tilt-trace" class="tilt-trace" viewBox="0 0 120 32" role="img" aria-label="Recent body tilt trace" hidden><path id="tilt-trace-path" d="" /></svg><div class="trace-scale" aria-label="Simulation time and tilt scale"><span id="tilt-trace-start">—</span><span id="tilt-trace-range">Scale: —</span><span id="tilt-trace-end">—</span></div><p id="tilt-trace-empty" class="trace-empty">Trace appears with live tilt samples.</p></div>
+          </div>
+          <div class="leg-table-wrap"><table><caption>Six legs · measured → target model knee angle; grip is an adhesion command</caption><thead><tr><th scope="col">Leg</th><th scope="col">Knee</th><th scope="col">Motion</th><th scope="col">Grip command</th></tr></thead><tbody id="leg-observation"></tbody></table></div>
+        </section>
+        <aside class="benchmark-card" aria-labelledby="benchmark-heading">
+          <p class="eyebrow">Saved benchmark</p><h2 id="benchmark-heading">Recorded runs</h2><p id="bench-status" class="data-status">Checking saved bench records…</p>
+          <div id="bench-runs" class="bench-runs"></div>
+        </aside>
+      </section>
+
+      <details class="about-card"><summary>About this experiment</summary><div class="about-content"><p>Local physics body with a procedural FlyGym locomotion controller. No connectome or brain model is loaded, and nothing is learning.</p><p>Wings are visible but fixed in this walking model. Flight control is a separate experiment.</p><p>Leg values are simulator knee angles and adhesion commands, not neural activity or confirmed ground contact.</p><p id="source-links">Framework: <a href="https://neuromechfly.org/" target="_blank" rel="noreferrer">FlyGym / NeuroMechFly</a>.</p><p id="runtime-details" class="runtime-details" hidden></p></div></details>
     </main>
     <script src="./app.js"></script>
   </body>
