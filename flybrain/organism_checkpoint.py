@@ -57,10 +57,11 @@ SCHEMA = "flybrain.organism_checkpoint"
 VERSION = 1
 SECTIONS = ("neural", "damping", "plasticity", "decoder", "controller", "body", "world")
 
-_DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": np.float32, "gap_current": np.float32}
+_DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": np.float32, "gap_current": np.float32, "g2": np.float32}
 # Gap-junction declaration arrays have variable length (one entry per coupled cell or pair).
-_DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32}
-_DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges"}
+_DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32, "slow_flag": np.uint8}
+_DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges",
+                       "slow_edges", "slow_fraction", "tau_slow_ms"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -730,6 +731,8 @@ def load_organism_checkpoint(
                 getattr(damping, name)[:] = arrays[f"damping.{name}"]
             for name in _DAMPING_GAP_ARRAYS:
                 setattr(damping, name, np.ascontiguousarray(arrays[f"damping.{name}"]).copy())
+            damping.slow_fraction = float(sections["damping"]["parameters"]["slow_fraction"])
+            damping.tau_slow_ms = float(sections["damping"]["parameters"]["tau_slow_ms"])
             restored.append("damping")
         if decoder is not None:
             decoder.rates = arrays["decoder.rates"].copy()
