@@ -46,12 +46,35 @@ def schedule(plan: dict, stimulated: bool) -> np.ndarray:
 
 
 def load_types(root: Path, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    types, sides, _ = load_annotations(root, ids)
+    return types, sides
+
+
+def load_annotations(root: Path, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     import pyarrow.feather as feather
     frame = feather.read_table(root / ".runtime/brain/data/annotations.feather").to_pandas()
     frame = frame.set_index("bodyId").reindex(ids)
     types = frame["type"].fillna("").astype(str).to_numpy()
     sides = frame["somaSide"].fillna("").astype(str).to_numpy()
-    return types, sides
+    classes = frame["class"].fillna("").astype(str).to_numpy()
+    return types, sides, classes
+
+
+def electrical_eln_to_pn_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
+    """Edges from cholinergic antennal-lobe local neurons onto antennal-lobe projection neurons.
+
+    Rule, not a list: source class ALLN with consensus transmitter acetylcholine;
+    target class ALPN. Yaksi & Wilson 2010 (doi:10.1016/j.neuron.2010.08.041) found
+    this transmission unaffected by chemical blockade and abolished by a gap-junction
+    mutation, so its chemical weight is set to zero in the declared variant.
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    eln = (classes == "ALLN") & (consensus == "acetylcholine")
+    pn = classes == "ALPN"
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero(eln[sources] & pn[post])
 
 
 def run(plan_path: Path, output: Path) -> dict:
@@ -79,7 +102,16 @@ def run(plan_path: Path, output: Path) -> dict:
     superclass = np.asarray(brain.superclass).astype(str)
     del brain
     gc.collect()
-    types, sides = load_types(ROOT, ids)
+    types, sides, classes = load_annotations(ROOT, ids)
+    edge_rule = plan.get("edge_rule")
+    zero_edges = np.zeros(0, dtype=np.int64)
+    if edge_rule is not None:
+        if edge_rule != "eln_to_pn_electrical":
+            raise ValueError("edge_rule must be 'eln_to_pn_electrical'")
+        graph_arrays = np.load(graph)
+        zero_edges = electrical_eln_to_pn_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
+        if not len(zero_edges):
+            raise ValueError("edge rule selected no edges")
     orn_types = sorted(t for t in np.unique(types) if t.startswith(plan["orn_prefix"]))
     if not orn_types:
         raise ValueError("No ORN types in the retained graph")
@@ -130,6 +162,8 @@ def run(plan_path: Path, output: Path) -> dict:
               "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
               "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
               "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
+              "edge_rule": edge_rule, "zeroed_edges": int(len(zero_edges)),
+              "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
@@ -144,6 +178,8 @@ def run(plan_path: Path, output: Path) -> dict:
         model = NativeBrain(graph)
         if len(flip_edges):
             model.weight[flip_edges] *= np.float32(-1.0)
+        if len(zero_edges):
+            model.weight[zero_edges] = np.float32(0.0)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])

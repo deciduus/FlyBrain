@@ -50,8 +50,15 @@ short-term depression (Nagel and Wilson 2014 constants) with an exact-parity
 kernel. The [stage 1 finding](findings/2026-09-13-damping-stage1.md): the
 graph now switches off after every odor, but a 120 ms ignition burst still
 recruits 78 percent of Kenyon cells before depression can act, and afterwards
-nothing downstream of the driven ORNs fires. The initial loop gain, set by the
-source's one free per-contact parameter, is the remaining discrepancy.
+nothing downstream of the driven ORNs fires. The [ignition-origin finding](findings/2026-09-13-ignition-origin.md) verified
+the source's per-contact gain against paired recordings at ORN-to-PN (ratio
+1.02) and traced the burst to cholinergic local neurons. The
+[eLN correction finding](findings/2026-09-13-eln-correction.md) removed their
+chemical output onto projection neurons, as recorded by Yaksi and Wilson 2010:
+Kenyon cell responders fall from 100 percent to 6 to 8 percent, partly
+odor-specific, MBON11 and PPL101 respond. The remaining defect is sustained
+320 Hz firing of the same 30 local neurons through their other outputs;
+uniform depression removes it only by silencing the mushroom body relay.
 
 **Previous sprint outcome:** the candidate rule and saved parameters work mechanically,
 but this attempt does not establish selective learning. Forward, backward,
@@ -76,7 +83,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 
 | Priority | Next investigation | Evidence needed before progressing |
 | --- | --- | --- |
-| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). **Next:** check the proxy's unitary synaptic sizes against paired-recording measurements at identified synapses (ORN-to-PN: Kazama and Wilson 2008, Gouwens and Wilson 2009), then declare the per-contact gain from measurement rather than from behavior. Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
+| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling, the ambiguous-sign option and universal depression alone are each insufficient. Depression is kept (it removes the persistent state). Per-contact gain verified at ORN-to-PN; eLN-to-PN chemical output removed per paired recordings; Kenyon cell sparseness now in the published range without depression. **Next:** source a Drosophila spike-frequency adaptation constant and run stage 2 (adaptation, universal) with the eLN rule and no depression; alternative is an electrical treatment of eLN-to-eLN edges (weaker evidence). Calibration targets unchanged: no sustained activity, 5 to 10 percent Kenyon cell responders, odor-specific sets. No conditioning outcome may inform it. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
 | 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |

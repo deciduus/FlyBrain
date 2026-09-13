@@ -1,0 +1,35 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "With eLN-to-PN chemical transmission removed and universal depression at the slow-component constants of the same fit, does olfactory input settle with a sparse, odor-specific Kenyon cell response?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; edges from class ALLN cells with consensus acetylcholine onto class ALPN cells set to zero chemical weight. Damping: depress_factor 0.91, tau_rec_ms 629, adaptation off.",
+  "source_basis": "Nagel & Wilson 2014 (doi:10.1038/nn.3895) fitted two components at ORN-to-PN: fast 0.77 / 1006 ms and slow (curare-resistant) 0.91 / 629 ms, and reported that the fast single-component model over-attenuates sustained responses. This run uses the slow component, the same paper's second fitted pair, with the eLN rule. Declared before the run; not tuned to any outcome.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "damping": {
+    "depress_factor": 0.91,
+    "tau_rec_ms": 629.0,
+    "adapt_b": 0.0
+  },
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "steady resource at 68 Hz is about 0.21 instead of 0.06, so downstream transmission should survive; whether the whole-brain loop seen without depression still sustains is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": "eln_to_pn_electrical"
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "With eLN-to-PN chemical transmission removed per Yaksi & Wilson 2010 and universal depression kept, does olfactory input settle with a sparse, odor-specific Kenyon cell response?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; edges from class ALLN cells with consensus acetylcholine onto class ALPN cells set to zero chemical weight. Damping: depress_factor 0.77, tau_rec_ms 1006, adaptation off.",
+  "source_basis": "docs/research/2026-09-13-damping-spec.md addendum; Yaksi & Wilson 2010 doi:10.1016/j.neuron.2010.08.041: eLN-to-PN responses unchanged by Cd2+ or mecamylamine, abolished in shakB2 gap-junction mutants; coupling coefficients small. Electrical coupling itself is not modeled (declared lower bound).",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "damping": {
+    "depress_factor": 0.77,
+    "tau_rec_ms": 1006.0,
+    "adapt_b": 0.0
+  },
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "whether removing the measured non-chemical pathway stops the 10 ms lobe-wide spread is the measurement; PNs of the driven glomerulus must still fire, since the ORN-to-PN gain was verified against measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": "eln_to_pn_electrical"
+}
