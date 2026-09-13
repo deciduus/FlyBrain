@@ -57,6 +57,8 @@ Disabling correction vectors removes the contribution of the controller's retrac
 
 Predeclared setup: controller seeds 0, 1, and 2; 1.5 simulated seconds per trial; a world +Y force applied at the thorax body's center of mass with zero applied torque, starting at 0.5 seconds for 0.02 seconds; amplitude twice the simulated body's weight. Compute that weight from model masses and gravity and record the actual values and resulting impulse. Keep the original 0.0001-second physics/controller cadence. Include a repeated full-controller sham trial at seed 0. Each condition starts from a fresh, equivalently warmed body and reset controller. Do not choose a different pulse after seeing whether the comparison looks favorable.
 
+Count each selected fly body once when computing mass; exclude environmental bodies. The force uses MuJoCo's `xfrc_applied` body wrench, whose application point is described in the [simulation documentation](https://mujoco.readthedocs.io/en/latest/programming/simulation.html). Record zero realized impulse in sham trials and distinguish the intended pulse from what was actually applied.
+
 Measure final position, planar displacement, body tilt, time with the thorax local up-axis at least 90 degrees from world +Z, corrective activity, and integrated absolute actuator mechanical work in model units. Compute the last quantity as `sum_t sum_i abs(actuator_force[i] * actuator_velocity[i]) * dt`, over position actuators using MuJoCo scalar actuator force and transmission velocity sampled at a consistent simulation state. It excludes external push work and other actuator types, and is not biological metabolism. The tilt-duration metric is an inversion proxy, not a validated fall detector. Displacement is not task success. This probe does not report recovery time: that needs a declared reference, tolerance, and sustained-return window in a later protocol.
 
 Record full-controller correction activity and its contribution to joint targets, as well as zero contribution in the ablated condition. Internal correction states still evolve in both conditions. Retain trajectories and the actual pulse schedule; an ablation comparison without evidence that its target was engaged has limited interpretability.
@@ -72,6 +74,24 @@ For each outcome `Y` and seed, report:
 The interaction measures how disabling this corrective output changes the push effect under these simulator settings. Its sign is meaningful only with the outcome's interpretation. Ablation is active from trial start, so full and ablated controllers may reach different body states by the time of the push. This is a whole-trial controller-by-push interaction, not an instantaneous comparison from identical pre-push states. Within each controller/seed pair, sham and push trajectories must match before the pulse.
 
 Three controller seeds are an apparatus check, not a population estimate, learned-policy evaluation, or evidence of generalization. A null effect can mean the selected correction was unneeded or insufficiently engaged; the manipulation checks distinguish those possibilities from a failed implementation.
+
+### First measurement, September 12, 2026
+
+The corrected 13-trial run is saved in [the raw experiment record](../outputs/probe/controller_interventions.json). All technical checks in that run passed: repeat metrics and recorded trajectories matched exactly; paired sham/push prefixes matched before the pulse; actual targets and adhesion matched the appropriate reference controller; and every ablated trial had zero corrective output. Full-controller corrective output was active in every full condition.
+
+Maximum whole-trial thorax tilt, in degrees:
+
+| Controller seed | Full, sham | Full, push | Output disabled, sham | Output disabled, push |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 9.017 | 38.399 | 8.844 | 38.361 |
+| 1 | 13.034 | 15.497 | 13.035 | 15.313 |
+| 2 | 12.783 | 13.126 | 12.852 | 13.099 |
+
+The full-minus-ablated interactions in push-induced maximum tilt were -0.135, +0.185, and +0.096 degrees for seeds 0, 1, and 2. Corresponding planar-displacement interactions were +0.00365, +0.00529, and -0.00241 mm. No trial reached the 90-degree inversion threshold. These small, mixed effects do not demonstrate a consistent benefit from the corrective output in this setting; they also do not establish equivalence or rule out benefits elsewhere. The larger response difference across controller initializations needs to be accounted for in later comparisons.
+
+The measured force used 68 valid fly body IDs, total fly mass 0.00102431 in model units, gravity magnitude 9810, a +Y force of 20.0969622, and a realized impulse of 0.401939244 across 200 steps. Sham impulse was zero. A preliminary result that included FlyGym's negative root-ID sentinel in mass indexing was replaced by this corrected run; the force rule was unchanged. A separate post-run construction check verified that the selected body, original FlyGym mapping, and observation reader all identify body ID 1, `probe/c_thorax`. The subsequent indexing-robustness correction preserves that physical target.
+
+The next scientific step is the proprioceptive predictor below. This result validates the measurement apparatus and describes the inherited controller; it contains no new learning or active-inference result.
 
 ## Next model: prediction before additional authority
 
