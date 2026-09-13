@@ -15,7 +15,11 @@
 //      tau_slow instead of the 5 ms variable (GABA-B share on PNs, measured);
 //   5. inhibitory reversal floor: the membrane cannot be driven below v_floor by
 //      synaptic input (current-based inhibition has no reversal; a floor is the
-//      declared stand-in for the GABA reversal potential).
+//      declared stand-in for the GABA reversal potential);
+//   6. conductance mode for the slow inhibitory variable: when slow_conductance
+//      is nonzero, g2 acts as a conductance G = -g2*slow_conductance relative to
+//      leak, with reversal v_floor: dv/dt = (-(v-rest) + I + G*(v_floor - v))/tau.
+//      Cells with g2 != 0 are then evolved every tick (G held over the tick).
 // With factor == 1 and b == 0 the kernel must reproduce the pinned kernel
 // exactly; that parity is tested on the full graph.
 #include <cmath>
@@ -28,10 +32,10 @@ extern "C" void neural_advance_damped(
  float* resource,int64_t* resource_time,float depress_factor,float tau_rec,
  float* adapt,float adapt_b,float tau_adapt,const float* adapt_b_cell,
  int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
- const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor) {
+ const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor,float slow_conductance) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
  // adapt_b is the global increment; adapt_b_cell (may be null) overrides it per neuron.
- const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f;
+ const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f,conductance=slow&&slow_conductance>0.f;
  float av[1024],ag[1024],aw[1024],as[1024];
  for(int i=0;i<1024;i++){av[i]=std::exp(-dt*i/20.f);ag[i]=std::exp(-dt*i/5.f);aw[i]=adapting?std::exp(-dt*i/tau_adapt):1.f;as[i]=slow?std::exp(-dt*i/tau_slow):1.f;}
  const float cs=slow?tau_slow/(20.f-tau_slow):0.f;
@@ -46,7 +50,18 @@ extern "C" void neural_advance_damped(
    if(d>0){const float a=d<1024?av[d]:std::exp(-dt*d/20.f),b=d<1024?ag[d]:std::exp(-dt*d/5.f);
      float next=-52.f+(v[i]+52.f)*a+current*(1.f-a)+g[i]*(a-b)/3.f;
      if(adapting){const float w=d<1024?aw[d]:std::exp(-dt*d/tau_adapt);next-=adapt[i]*cw*(a-w);adapt[i]*=w;}
-     if(slow){const float s2=d<1024?as[d]:std::exp(-dt*d/tau_slow);next+=g2[i]*cs*(a-s2);g2[i]*=s2;}
+     if(slow && !conductance){const float s2=d<1024?as[d]:std::exp(-dt*d/tau_slow);next+=g2[i]*cs*(a-s2);g2[i]*=s2;}
+     else if(conductance && g2[i]!=0.f){
+       // Conductance form, exact for G held constant over the interval: v relaxes to
+       // (rest + I + G*E)/(1+G) with time constant tau/(1+G); synaptic g term as before.
+       const float G=-g2[i]*slow_conductance,E=v_floor;
+       const float ac=d<1024?std::exp(-dt*d*(1.f+G)/20.f):std::exp(-dt*d*(1.f+G)/20.f);
+       const float vinf=(-52.f+current+G*E)/(1.f+G);
+       // Recompute next from the pre-update voltage with the faster relaxation, keeping the
+       // synaptic-g contribution computed above as an additive term (a first-order treatment).
+       const float base=-52.f+(v[i]+52.f)*a+current*(1.f-a);
+       next=next-base+vinf+(v[i]-vinf)*ac;
+       const float s2=d<1024?as[d]:std::exp(-dt*d/tau_slow);g2[i]*=s2;}
      if(next<v_floor)next=v_floor;
      v[i]=next;g[i]*=b;}
    last[i]=now;
@@ -66,6 +81,7 @@ extern "C" void neural_advance_damped(
    // Coupled cells: settle to this tick under last tick's coupling current,
    // then recompute the coupling current from the settled voltages.
    for(int q=0;q<ngap;q++){const int i=gap_cells[q];evolve(i,*clock,drive[i]+gap_current[i]);awaken(i);}
+   if(conductance){for(int i=0;i<n;i++)if(g2[i]!=0.f){evolve(i,*clock,drive[i]+gap_current[i]);awaken(i);}}
    for(int q=0;q<ngap;q++){
      const int i=gap_cells[q];float total=0.f;
      for(int64_t e=gap_ptr[q];e<gap_ptr[q+1];e++){const int j=gap_post[e];total+=gap_coef[e]*(v[j]-v[i]);}
@@ -79,7 +95,7 @@ extern "C" void neural_advance_damped(
      // lowers delivered weight and adaptation only lowers voltage. Coupled
      // cells never sleep; their current changes every tick.
      // g2 is inhibitory only (negative), so it never raises the excitation bound.
-     const bool can_fire=v[i]>-45.f || drive[i]>7.f || drive[i]+g[i]>7.f || gap_current[i]!=0.f;
+     const bool can_fire=v[i]>-45.f || drive[i]>7.f || drive[i]+g[i]>7.f || gap_current[i]!=0.f || (conductance && g2[i]!=0.f);
      if(can_fire)active[kept++]=i;else flags[i]=0;
    }
    *nactive=kept;

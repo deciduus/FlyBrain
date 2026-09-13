@@ -61,7 +61,7 @@ _DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": n
 # Gap-junction declaration arrays have variable length (one entry per coupled cell or pair).
 _DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32, "slow_flag": np.uint8}
 _DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges",
-                       "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell", "v_floor"}
+                       "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell", "v_floor", "slow_conductance"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -744,6 +744,7 @@ def load_organism_checkpoint(
             if sections["damping"]["parameters"]["adapt_per_cell"]:
                 damping.adapt_b_cell = np.ascontiguousarray(arrays["damping.adapt_b_cell"]).copy()
             damping.v_floor = float(sections["damping"]["parameters"]["v_floor"])
+            damping.slow_conductance = float(sections["damping"]["parameters"]["slow_conductance"])
             damping.slow_fraction = float(sections["damping"]["parameters"]["slow_fraction"])
             damping.tau_slow_ms = float(sections["damping"]["parameters"]["tau_slow_ms"])
             restored.append("damping")

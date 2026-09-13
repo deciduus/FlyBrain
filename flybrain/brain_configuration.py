@@ -75,6 +75,8 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         record["adaptation_by_class"] = damping.set_adaptation_per_cell(adapt_rule(ROOT, ids, classes, plan["adaptation_by_class"]))
     if plan.get("inhibitory_floor_mv") is not None:
         record["inhibitory_floor"] = damping.set_inhibitory_floor(float(plan["inhibitory_floor_mv"]))
+    if plan.get("slow_conductance_per_unit") is not None:
+        record["slow_conductance"] = damping.set_slow_conductance(float(plan["slow_conductance_per_unit"]))
     record["damping"] = damping.parameters()
     return damping, record
 

@@ -45,7 +45,7 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
                                                   ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_void_p,
-                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float])
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float, ctypes.c_float])
     function.restype = None
     _library = function
     return function
@@ -84,7 +84,18 @@ class Damping:
         self.g2 = np.zeros(n, dtype=np.float32)
         self.adapt_b_cell = None  # optional per-neuron increment (float32, n); None means the scalar adapt_b
         self.v_floor = -1.0e9  # off unless declared via set_inhibitory_floor
+        self.slow_conductance = 0.0  # >0 turns the slow inhibitory variable into a conductance (per unit weight)
         self.kernel = load_kernel()
+
+    def set_slow_conductance(self, per_unit: float) -> dict[str, float]:
+        """Treat the slow inhibitory variable as a conductance relative to leak: G = -g2 * per_unit,
+        reversal at the inhibitory floor (which must be set)."""
+        if isinstance(per_unit, bool) or not math.isfinite(per_unit) or per_unit <= 0 or per_unit > 10:
+            raise ValueError("per_unit must be a positive finite number up to 10")
+        if self.v_floor < -80.0:
+            raise ValueError("set_inhibitory_floor must be declared before conductance mode")
+        self.slow_conductance = float(per_unit)
+        return {"slow_conductance_per_unit": self.slow_conductance, "reversal": self.v_floor}
 
     def set_inhibitory_floor(self, v_floor: float) -> dict[str, float]:
         """Lowest membrane potential synaptic input may reach (stand-in for the GABA reversal potential)."""
@@ -158,7 +169,8 @@ class Damping:
                 "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms,
                 "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post)),
                 "slow_edges": int(self.slow_flag.sum()), "slow_fraction": self.slow_fraction, "tau_slow_ms": self.tau_slow_ms,
-                "adapt_per_cell": self.adapt_b_cell is not None, "v_floor": self.v_floor}
+                "adapt_per_cell": self.adapt_b_cell is not None, "v_floor": self.v_floor,
+                "slow_conductance": self.slow_conductance}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -185,7 +197,8 @@ class Damping:
                     None if self.adapt_b_cell is None else self.adapt_b_cell.ctypes.data,
                     int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
                     self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data,
-                    self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data, self.v_floor)
+                    self.slow_flag.ctypes.data, self.slow_fraction, self.tau_slow_ms, self.g2.ctypes.data, self.v_floor,
+                    self.slow_conductance)
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))
