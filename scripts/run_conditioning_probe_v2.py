@@ -26,6 +26,7 @@ from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
 from flybrain.conditioning import CandidateEligibilityPlasticity
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.timing_plasticity import MeasuredTimingPlasticity
 
 
 def trial_layout(plan: dict, arm: dict) -> dict:
@@ -88,12 +89,21 @@ def run(plan_path: Path, output: Path) -> dict:
     gc.collect()
     dt = plan["step_ms"]
     cue_types = {"A": plan["cue_a"], "B": plan["cue_b"]}
+    phases = [int(x) for x in plan.get("test_onset_phases_ms", [0])]
+    if not phases or any(x % dt or x < 0 for x in phases):
+        raise ValueError("test_onset_phases_ms must be nonnegative grid-aligned offsets")
     series = {}
     for cue, orn_type in cue_types.items():
-        vectors, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
-                                               float(plan["peak_rate_hz"]), float(dt), tail_ms=float(plan["trial_tail_ms"]))
-        series[cue] = vectors
-        write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
+        for phase in sorted(set([0] + phases)):
+            vectors, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"] + phase),
+                                                   float(plan["odor_duration_ms"]), float(plan["peak_rate_hz"]), float(dt),
+                                                   tail_ms=float(plan["trial_tail_ms"] - phase))
+            series[(cue, phase)] = vectors
+            if phase == 0:
+                write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
+    rule_name = plan.get("rule", "candidate_eligibility")
+    if rule_name not in ("candidate_eligibility", "measured_timing"):
+        raise ValueError("rule must be candidate_eligibility or measured_timing")
     teacher_vector = np.zeros(n, dtype=np.float32)
     teacher_vector[teacher] = plan["teacher_current"]
     zero = np.zeros(n, dtype=np.float32)
@@ -106,11 +116,12 @@ def run(plan_path: Path, output: Path) -> dict:
         damping, record = configure_brain(config, model, graph)
         return model, damping, record
 
-    def run_trial(model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset):
+    def run_trial(model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, phase=0):
         """One trial: lead (no input), then the odor series; teacher pulses per mask."""
-        total = lead_bins + len(series[cue])
+        vectors = series[(cue, phase)]
+        total = lead_bins + len(vectors)
         for row in range(total):
-            drive = zero if row < lead_bins else series[cue][row - lead_bins]
+            drive = zero if row < lead_bins else vectors[row - lead_bins]
             if teacher_mask[row]:
                 drive = drive + teacher_vector
             observed, _ = damping.step_with_current(np.ascontiguousarray(drive, dtype=np.float32), dt)
@@ -121,36 +132,46 @@ def run(plan_path: Path, output: Path) -> dict:
         return total
 
     def test_cues(label, state_path=None):
+        """Each cue at every declared onset phase on a fresh brain; per-phase values plus mean and SD."""
         reports = {}
         for cue in plan["test_cues"]:
-            model, damping, _ = fresh_brain()
-            if state_path is not None:
-                restored = CandidateEligibilityPlasticity.import_state(model, state_path)
-                restored.set_enabled(False)
-                restored.trace.fill(0)
-                del restored
-            rows = len(series[cue])
-            counts = np.zeros((rows, len(selected)), dtype=np.int32)
-            totals = np.zeros(rows, dtype=np.int64)
-            mask = np.zeros(rows, dtype=bool)
-            run_trial(model, damping, cue, mask, 0, None, counts, totals, 0)
-            response = int(counts[onset_bin:response_end, -1].sum())
-            path = output / f"{label}-test-{cue}.npz"
-            np.savez_compressed(path, selected_indices=selected, selected_counts=counts, total_counts=totals)
-            reports[cue] = {"mbon_response_spikes": response, "teacher_spikes": int(counts[:, -2].sum()),
-                            "kc_active": int((counts[onset_bin:response_end, :-2].sum(0) > 0).sum()),
-                            "graph_spikes": int(totals.sum()), "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path)}
-            del model, damping
-            gc.collect()
+            per_phase = []
+            for phase in phases:
+                model, damping, _ = fresh_brain()
+                if state_path is not None:
+                    restored = CandidateEligibilityPlasticity.import_state(model, state_path)
+                    restored.set_enabled(False)
+                    restored.trace.fill(0)
+                    del restored
+                rows = len(series[(cue, phase)])
+                counts = np.zeros((rows, len(selected)), dtype=np.int32)
+                totals = np.zeros(rows, dtype=np.int64)
+                mask = np.zeros(rows, dtype=bool)
+                run_trial(model, damping, cue, mask, 0, None, counts, totals, 0, phase)
+                lo, hi = onset_bin + phase // dt, response_end + phase // dt
+                response = int(counts[lo:hi, -1].sum())
+                path = output / f"{label}-test-{cue}-phase{phase}.npz"
+                np.savez_compressed(path, selected_indices=selected, selected_counts=counts, total_counts=totals)
+                per_phase.append({"phase_ms": phase, "mbon_response_spikes": response, "teacher_spikes": int(counts[:, -2].sum()),
+                                  "kc_active": int((counts[lo:hi, :-2].sum(0) > 0).sum()), "graph_spikes": int(totals.sum()),
+                                  "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path)})
+                del model, damping
+                gc.collect()
+            values = np.array([x["mbon_response_spikes"] for x in per_phase], dtype=np.float64)
+            reports[cue] = {"phases": per_phase, "mbon_response_spikes": float(values.mean()),
+                            "mbon_response_sd": float(values.std(ddof=1)) if len(values) > 1 else 0.0,
+                            "kc_active": float(np.mean([x["kc_active"] for x in per_phase])),
+                            "teacher_spikes": float(np.mean([x["teacher_spikes"] for x in per_phase])),
+                            "sha256": "|".join(x["sha256"] for x in per_phase)}
         return reports
 
     started = time.perf_counter()
     baseline = test_cues("baseline")
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
-              "cue_types": cue_types, "eligible_edges": int(len(edges)), "baseline": baseline, "conditions": {},
-              "provenance": provenance}
+              "cue_types": cue_types, "rule": rule_name, "test_onset_phases_ms": phases, "eligible_edges": int(len(edges)),
+              "baseline": baseline, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
-    print(json.dumps({"phase": "baseline", "responses": {k: v["mbon_response_spikes"] for k, v in baseline.items()},
+    print(json.dumps({"phase": "baseline", "responses": {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in baseline.items()},
                       "kc": {k: v["kc_active"] for k, v in baseline.items()}}), flush=True)
     original = NativeBrain(graph).weight.copy()
     for arm in plan["conditions"]:
@@ -158,8 +179,12 @@ def run(plan_path: Path, output: Path) -> dict:
         layout = layouts[name]
         model, damping, config_record = fresh_brain()
         configured = model.weight.copy()
-        rule = CandidateEligibilityPlasticity(model, edges, pres, teacher, eta=plan["eta"],
-                                              minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"])
+        if rule_name == "measured_timing":
+            rule = MeasuredTimingPlasticity(model, edges, pres, teacher, minimum_fraction=plan["minimum_fraction"],
+                                            enabled=arm["learning"], bin_ms=float(dt))
+        else:
+            rule = CandidateEligibilityPlasticity(model, edges, pres, teacher, eta=plan["eta"],
+                                                  minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"])
         trials = plan["training_trials"]
         counts = np.zeros((trials * layout["bins"], len(selected)), dtype=np.int32)
         totals = np.zeros(trials * layout["bins"], dtype=np.int64)
@@ -173,7 +198,8 @@ def run(plan_path: Path, output: Path) -> dict:
         np.savez_compressed(output / f"{name}-training.npz", selected_indices=selected, selected_counts=counts,
                             total_counts=totals, teacher_mask=layout["teacher"])
         fractions = rule.current_weights / rule.base_weights
-        summary = {"config": config_record, "changed_edge_count": int(len(changed)),
+        summary = {"config": config_record, "rule": rule_name, "changed_edge_count": int(len(changed)),
+                   "edges_above_1.1": int((fractions > 1.1).sum()), "max_fraction": float(fractions.max()),
                    "teacher_spikes_training": int(counts[:, -2].sum()),
                    "teacher_spikes_in_pulses": int(counts[np.tile(layout["teacher"], trials), -2].sum()),
                    "kc_active_training": int((counts[:, :-2].sum(0) > 0).sum()),
@@ -186,8 +212,8 @@ def run(plan_path: Path, output: Path) -> dict:
         result["conditions"][name] = summary
         write_json(output / "run.json", result)
         print(json.dumps({"phase": name, "changed": summary["changed_edge_count"], "below0.9": summary["edges_below_0.9"],
-                          "teacher": summary["teacher_spikes_training"], "in_pulses": summary["teacher_spikes_in_pulses"],
-                          "responses": {k: v["mbon_response_spikes"] for k, v in summary["tests"].items()}}), flush=True)
+                          "above1.1": summary["edges_above_1.1"], "teacher": summary["teacher_spikes_training"],
+                          "responses": {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in summary["tests"].items()}}), flush=True)
     result["weight_reset"] = test_cues("weight-reset")
     result["checks"] = {
         "frozen_weights_unchanged": result["conditions"]["frozen"]["changed_edge_count"] == 0,
