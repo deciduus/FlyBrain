@@ -88,6 +88,27 @@ The final independent data audit passes 176 checks. The implementation is
 checkpointed locally in commit `00920f9`; the accompanying findings, audit and
 pause/backlog records are saved in the following local documentation checkpoint.
 
+## Parallel work merged this sprint
+
+Three helper branches were merged after review of their reports and tests:
+
+- `flybrain/odor_world.py`: odor sources in the arena, a cited diffusion plume,
+  a two-odorant receptor mapping (declared fallback for DoOR), bilateral antenna
+  sampling, and measured ORN transduction dynamics (Gorur-Shandilya 2017 receptor
+  model, Nagel and Wilson 2011 spike filter). See
+  [odor-world spec](research/2026-09-13-odor-world-spec.md).
+- `flybrain/body_afferents.py`: leg joint angle, velocity, load and touch mapped
+  by annotation rule onto 2,281 mechanosensory cells; wings and halteres remain
+  unmapped because the body exposes no such joints. See
+  [body afferents finding](findings/2026-09-13-body-afferents.md).
+- `flybrain/organism_checkpoint.py`: one hash-bound file restoring brain,
+  damping (including gap junctions), plasticity, decoder, controller and body
+  exactly in fresh-process tests. The full-graph brain and the body still run
+  in separate processes. See
+  [organism persistence finding](findings/2026-09-13-organism-persistence.md).
+
+None of these has been run against the full graph inside the live organism yet.
+
 ## What training is responsible for
 
 Experience should change useful relationships between sensory activity and
