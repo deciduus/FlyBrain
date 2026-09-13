@@ -346,3 +346,236 @@ def load_plan(path: str | Path) -> tuple[list[OdorSource], dict[str, float]]:
     if not isinstance(half_max, dict):
         raise ValueError("plan must declare transduction.half_max_concentration")
     return sources, {str(key): _finite(value, f"half_max[{key}]") for key, value in half_max.items()}
+
+
+# ---------------------------------------------------------------------------
+# Temporal transduction: measured receptor kinetics, adaptation and spike filter
+# Declared in docs/research/2026-09-13-odor-world-spec.md, section 6.
+# ---------------------------------------------------------------------------
+
+TRANSDUCTION_MODEL = "orco_two_state_adaptive_v1"
+# Gorur-Shandilya et al. 2017, eLife, doi:10.7554/eLife.27670, Figure 8 legend
+# and Figure 8 supplement 1 (fitted to ab3A LFP responses; PID volt units).
+ORCO_ALPHA_PER_S = 12.5      # intrinsic switching rate alpha
+ORCO_BETA_PER_S = 1.26       # adaptation rate beta
+ORCO_EPSILON_LOW = 0.86      # lower bound epsilon_L on the free-energy difference
+ORCO_K_ON = 0.1              # dissociation constant of the active complex (PID V)
+ORCO_K_OFF = 400.0           # dissociation constant of the inactive complex (PID V)
+ORCO_A0 = 0.5                # adapted activity a0
+# Nagel and Wilson 2011, doi:10.1038/nn.2725, Figure 3e: biphasic LFP-to-spike
+# filter, negative (odor-driving) lobe larger than the positive lobe, lobes
+# about 40 ms apart.  Both numbers are graphical estimates.
+SPIKE_FILTER_SLOW_TAU_MS = 40.0
+SPIKE_FILTER_SLOW_FRACTION = 0.5
+TRANSDUCTION_SUBSTEP_MS = 0.5
+
+
+def _rest_activity() -> float:
+    """Steady receptor activity with no odor and epsilon at its lower bound."""
+
+    return 1.0 / (1.0 + math.exp(ORCO_EPSILON_LOW))
+
+
+def orco_rates(concentration: np.ndarray, epsilon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Activation and inactivation rates, equations 3 and 4 of the source."""
+
+    s = np.asarray(concentration, dtype=np.float64)
+    eps = np.asarray(epsilon, dtype=np.float64)
+    shift = math.log(ORCO_K_ON / ORCO_K_OFF)
+    bound_inactive = s / (s + ORCO_K_OFF)
+    bound_active = s / (s + ORCO_K_ON)
+    w_plus = (bound_inactive * ORCO_ALPHA_PER_S / (1.0 + np.exp(eps + shift))
+              + (1.0 - bound_inactive) * ORCO_ALPHA_PER_S / (1.0 + np.exp(eps)))
+    w_minus = (bound_active * ORCO_ALPHA_PER_S / (1.0 + np.exp(-(eps + shift)))
+               + (1.0 - bound_active) * ORCO_ALPHA_PER_S / (1.0 + np.exp(-eps)))
+    return w_plus, w_minus
+
+
+class ORNTransduction:
+    """Per-cell receptor activity, adaptation state and spike-filter state.
+
+    Concentration in at each step, firing rate out.  Every constant is a
+    published value or a graphical estimate named in the module header; the
+    conversion from activity to rate is declared (rest maps to 0 Hz, full
+    activation to RATE_MAX_HZ; spontaneous firing is not modelled).
+    """
+
+    def __init__(self, cell_count: int) -> None:
+        if isinstance(cell_count, bool) or not isinstance(cell_count, (int, np.integer)) or cell_count <= 0:
+            raise ValueError("cell_count must be a positive integer")
+        self.cell_count = int(cell_count)
+        self.activity = np.full(self.cell_count, _rest_activity(), dtype=np.float64)
+        self.epsilon = np.full(self.cell_count, ORCO_EPSILON_LOW, dtype=np.float64)
+        self.slow = np.zeros(self.cell_count, dtype=np.float64)
+        self.elapsed_ms = 0.0
+
+    def step(self, concentration: np.ndarray, step_ms: float) -> np.ndarray:
+        """Advance one bin at constant concentration; return rate in Hz per cell."""
+
+        s = np.asarray(concentration, dtype=np.float64)
+        if s.shape != (self.cell_count,) or not np.isfinite(s).all() or np.any(s < 0):
+            raise ValueError("concentration must be a finite nonnegative vector, one entry per cell")
+        duration = _finite(step_ms, "step_ms", low=TRANSDUCTION_SUBSTEP_MS, high=1000.0)
+        substeps = int(round(duration / TRANSDUCTION_SUBSTEP_MS))
+        if not math.isclose(substeps * TRANSDUCTION_SUBSTEP_MS, duration, rel_tol=0.0, abs_tol=1e-9):
+            raise ValueError("step_ms must be a multiple of the 0.5 ms integration substep")
+        dt = TRANSDUCTION_SUBSTEP_MS / 1000.0
+        a = self.activity.copy()
+        eps = self.epsilon.copy()
+        for _ in range(substeps):
+            w_plus, w_minus = orco_rates(s, eps)
+            total = w_plus + w_minus
+            target = w_plus / total
+            a = target + (a - target) * np.exp(-total * dt)          # equation 1, exact for fixed rates
+            eps = np.maximum(eps + ORCO_BETA_PER_S * (a - ORCO_A0) * dt, ORCO_EPSILON_LOW)  # equation 2
+        rest = _rest_activity()
+        signal = (a - rest) / (1.0 - rest)
+        decay = math.exp(-duration / SPIKE_FILTER_SLOW_TAU_MS)
+        slow = self.slow * decay + signal * (1.0 - decay)
+        filtered = signal - SPIKE_FILTER_SLOW_FRACTION * slow
+        rate = RATE_MAX_HZ * np.clip(filtered, 0.0, 1.0)
+        if not np.isfinite(rate).all():
+            raise ValueError("transduction state would become nonfinite")
+        self.activity[:] = a
+        self.epsilon[:] = eps
+        self.slow[:] = slow
+        self.elapsed_ms += duration
+        return rate
+
+    def state(self) -> dict[str, Any]:
+        return {
+            "model": TRANSDUCTION_MODEL, "cell_count": self.cell_count, "elapsed_ms": self.elapsed_ms,
+            "constants": {
+                "alpha_per_s": ORCO_ALPHA_PER_S, "beta_per_s": ORCO_BETA_PER_S,
+                "epsilon_low": ORCO_EPSILON_LOW, "k_on": ORCO_K_ON, "k_off": ORCO_K_OFF, "a0": ORCO_A0,
+                "spike_filter_slow_tau_ms": SPIKE_FILTER_SLOW_TAU_MS,
+                "spike_filter_slow_fraction": SPIKE_FILTER_SLOW_FRACTION,
+            },
+            "mean_activity": float(self.activity.mean()), "mean_epsilon": float(self.epsilon.mean()),
+        }
+
+
+def currents_for_rates(rates: np.ndarray) -> np.ndarray:
+    """Vectorised ``current_for_rate``."""
+
+    values = np.asarray(rates, dtype=np.float64)
+    return np.asarray([current_for_rate(float(value)) for value in values.ravel()], dtype=np.float64).reshape(values.shape)
+
+
+def pulse_concentration(
+    times_ms: np.ndarray,
+    onset_ms: float,
+    duration_ms: float,
+    distance_mm: float,
+    *,
+    emission_rate: float = 1.0,
+    diffusivity_mm2_s: float = 5.0,
+) -> np.ndarray:
+    """Concentration at a fixed point for a source switched on then off.
+
+    Transient continuous-point-source solution of the diffusion equation in
+    still air, C(r, t) = Q / (4 pi D r) erfc(r / (2 sqrt(D t))) (Crank 1975,
+    chapter 3); the pulse is the on-solution minus the same solution started
+    at offset, by linearity.  Rise and decay are governed by diffusion over the
+    sampling distance, not by an instantaneous step.
+    """
+
+    t = np.asarray(times_ms, dtype=np.float64)
+    if t.ndim != 1 or not np.isfinite(t).all():
+        raise ValueError("times_ms must be a finite one-dimensional array")
+    onset = _finite(onset_ms, "onset_ms", low=0.0)
+    duration = _finite(duration_ms, "duration_ms")
+    r = _finite(distance_mm, "distance_mm")
+    q = _finite(emission_rate, "emission_rate", low=0.0)
+    d = _finite(diffusivity_mm2_s, "diffusivity_mm2_s")
+    if duration <= 0 or r <= 0 or d <= 0:
+        raise ValueError("duration_ms, distance_mm and diffusivity_mm2_s must be positive")
+    steady = q / (4.0 * math.pi * d * r)
+    erfc = np.vectorize(math.erfc)
+
+    def switched_on(elapsed_ms: np.ndarray) -> np.ndarray:
+        seconds = np.maximum(elapsed_ms, 0.0) / 1000.0
+        with np.errstate(divide="ignore"):
+            argument = np.where(seconds > 0, r / (2.0 * np.sqrt(d * np.maximum(seconds, 1e-300))), np.inf)
+        return np.where(seconds > 0, steady * erfc(argument), 0.0)
+
+    return switched_on(t - onset) - switched_on(t - onset - duration)
+
+
+def pulse_current_series(
+    receptors: ReceptorIndex,
+    orn_type: str,
+    onset_ms: float,
+    duration_ms: float,
+    peak_rate_hz: float,
+    step_ms: float = 5.0,
+    *,
+    tail_ms: float = 1500.0,
+    distance_mm: float = 1.0,
+    diffusivity_mm2_s: float = 5.0,
+) -> tuple[list[np.ndarray], dict[str, Any]]:
+    """Current vectors, one per bin, for one ORN type driven equally on both sides.
+
+    The concentration time course is the diffusion pulse above at
+    ``distance_mm``; its amplitude is set by bisection so that the peak rate
+    produced by the measured transduction equals ``peak_rate_hz``.  Every
+    antennal cell of the type (L, R and unknown side) receives the same time
+    course; palp cells are excluded by the index.
+    """
+
+    if not isinstance(receptors, ReceptorIndex):
+        raise ValueError("receptors must be a ReceptorIndex")
+    if orn_type not in receptors.types:
+        raise KeyError(f"{orn_type} is not an antennal ORN type of this graph")
+    onset = _finite(onset_ms, "onset_ms", low=0.0)
+    duration = _finite(duration_ms, "duration_ms")
+    tail = _finite(tail_ms, "tail_ms", low=0.0)
+    step = _finite(step_ms, "step_ms", low=TRANSDUCTION_SUBSTEP_MS, high=1000.0)
+    peak = _finite(peak_rate_hz, "peak_rate_hz", low=RATE_FLOOR_HZ, high=RATE_MAX_HZ)
+    if duration <= 0:
+        raise ValueError("duration_ms must be positive")
+    bins = int(round((onset + duration + tail) / step))
+    if bins <= 0 or not math.isclose(bins * step, onset + duration + tail, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError("onset_ms, duration_ms and tail_ms must sum to a whole number of bins")
+    times = np.arange(bins) * step
+    shape = pulse_concentration(times, onset, duration, distance_mm, emission_rate=1.0,
+                                diffusivity_mm2_s=diffusivity_mm2_s)
+    if shape.max() <= 0:
+        raise ValueError("the pulse never reaches the sampling point within the series")
+
+    def rates_for_scale(scale: float) -> np.ndarray:
+        cell = ORNTransduction(1)
+        return np.asarray([cell.step(np.asarray([scale * value]), step)[0] for value in shape])
+
+    # Bisection on a monotone declared model; this inverts the model, it fits nothing.
+    low, high = 0.0, ORCO_K_ON
+    while rates_for_scale(high).max() < peak:
+        high *= 2.0
+        if high > 1e12:
+            raise ValueError("peak_rate_hz is not reachable by the transduction model")
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        if rates_for_scale(middle).max() < peak:
+            low = middle
+        else:
+            high = middle
+    scale = high
+    rates = rates_for_scale(scale)
+    currents = currents_for_rates(rates)
+    indices = np.concatenate([receptors.indices(orn_type, side) for side in ("L", "R", "unknown")])
+    series = []
+    for value in currents:
+        vector = np.zeros(receptors.neuron_count, dtype=np.float32)
+        vector[indices] = np.float32(value)
+        series.append(np.ascontiguousarray(vector, dtype=np.float32))
+    record = {
+        "model": TRANSDUCTION_MODEL, "orn_type": orn_type, "cell_counts": receptors.counts(orn_type),
+        "step_ms": step, "bins": bins, "onset_ms": onset, "duration_ms": duration, "tail_ms": tail,
+        "distance_mm": distance_mm, "diffusivity_mm2_s": diffusivity_mm2_s,
+        "concentration_scale": scale, "peak_concentration": float(scale * shape.max()),
+        "peak_rate_hz": float(rates.max()), "peak_bin": int(np.argmax(rates)),
+        "rate_hz": [float(value) for value in rates],
+        "concentration_time_course": "transient diffusion pulse, C = Q/(4 pi D r) erfc(r / 2 sqrt(D t)), on minus off",
+        "bilateral": "equal concentration at both antennae; L, R and unknown-side cells driven alike",
+    }
+    return series, record

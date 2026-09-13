@@ -159,5 +159,89 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(all(value > 0 for value in half_max.values()))
 
 
+from flybrain.odor_world import (  # noqa: E402
+    ORCO_A0, ORCO_EPSILON_LOW, ORCO_K_ON, RATE_MAX_HZ, ORNTransduction, current_for_rate,
+    orco_rates, pulse_concentration, pulse_current_series,
+)
+
+
+class TransductionDynamicsTests(unittest.TestCase):
+    def test_rest_state_is_silent_and_rates_match_source_equations(self):
+        cell = ORNTransduction(3)
+        rate = cell.step(np.zeros(3), 5.0)
+        np.testing.assert_array_equal(rate, 0.0)
+        w_plus, w_minus = orco_rates(np.array([0.0]), np.array([ORCO_EPSILON_LOW]))
+        self.assertAlmostEqual(float(w_plus[0] + w_minus[0]), 12.5)
+        self.assertAlmostEqual(float(w_plus[0] / (w_plus[0] + w_minus[0])), 1 / (1 + math.exp(ORCO_EPSILON_LOW)))
+        with self.assertRaises(ValueError):
+            cell.step(np.zeros(2), 5.0)
+        with self.assertRaises(ValueError):
+            cell.step(np.zeros(3), 5.3)
+
+    def test_step_response_has_onset_transient_then_adapts_and_recovers(self):
+        cell = ORNTransduction(1)
+        odor = np.array([20.0 * ORCO_K_ON])
+        rates = np.array([cell.step(odor, 5.0)[0] for _ in range(600)])  # 3 s of odor
+        peak_bin = int(np.argmax(rates))
+        self.assertLess(rates[1], 0.2 * rates[peak_bin])        # graded onset, not a step
+        self.assertLess(peak_bin * 5.0, 1500.0)                 # receptor kinetics, hundreds of ms
+        self.assertGreater(rates[peak_bin], 1.2 * rates[599])   # Weber-Fechner adaptation afterwards
+        self.assertGreater(float(cell.epsilon[0]), ORCO_EPSILON_LOW)
+        self.assertTrue(ORCO_A0 < float(cell.activity[0]) < 0.95)  # adapting toward a0 over seconds
+        for _ in range(600):                                    # 3 s of clean air
+            cell.step(np.zeros(1), 5.0)
+        self.assertLess(float(cell.epsilon[0]), ORCO_EPSILON_LOW + 0.5)
+        self.assertEqual(cell.step(np.zeros(1), 5.0)[0], 0.0)
+
+    def test_gain_falls_with_background_in_the_weber_fechner_direction(self):
+        responses = []
+        for background in (1.0, 10.0):
+            cell = ORNTransduction(1)
+            for _ in range(1200):
+                cell.step(np.array([background]), 5.0)
+            before = cell.step(np.array([background]), 5.0)[0]
+            after = max(cell.step(np.array([background + 1.0]), 5.0)[0] for _ in range(10))
+            responses.append(after - before)
+        self.assertGreater(responses[0], responses[1])
+
+    def test_pulse_concentration_rises_by_diffusion_and_returns_to_zero(self):
+        times = np.arange(0, 3000, 5.0)
+        c = pulse_concentration(times, 500.0, 1000.0, 1.0, emission_rate=1.0, diffusivity_mm2_s=5.0)
+        np.testing.assert_array_equal(c[times <= 500], 0.0)
+        steady = 1.0 / (4 * math.pi * 5.0 * 1.0)
+        self.assertLess(c[101], 0.5 * steady)                   # 5 ms after onset: not a step
+        self.assertAlmostEqual(c[300], steady * math.erfc(1 / (2 * math.sqrt(5.0))), places=9)  # 1 s: erfc rise
+        self.assertLess(c[-1], 0.2 * steady)                    # 1.5 s after offset: decayed
+        self.assertTrue(np.all(c >= -1e-12))
+        with self.assertRaises(ValueError):
+            pulse_concentration(times, 0.0, 0.0, 1.0)
+
+
+class PulseSeriesTests(unittest.TestCase):
+    def test_pulse_series_drives_one_type_bilaterally_with_a_measured_time_course(self):
+        index = receptor_index()
+        series, record = pulse_current_series(index, "ORN_DA1", 100.0, 300.0, 68.0, 5.0, tail_ms=200.0)
+        self.assertEqual(len(series), 120)
+        for vector in series:
+            self.assertEqual(vector.dtype, np.float32)
+            self.assertEqual(vector.shape, (10,))
+            self.assertTrue(vector.flags.c_contiguous)
+            np.testing.assert_array_equal(vector[5:], 0.0)
+            self.assertEqual(vector[0], vector[2])
+            self.assertEqual(vector[0], vector[4])
+        stacked = np.stack(series)
+        np.testing.assert_array_equal(stacked[:20], 0.0)
+        self.assertAlmostEqual(record["peak_rate_hz"], 68.0, delta=0.01)
+        self.assertAlmostEqual(float(stacked[record["peak_bin"], 0]), current_for_rate(68.0), places=3)
+        self.assertGreater(record["peak_bin"], 20)
+        self.assertLess(record["peak_bin"] * 5.0, 400.0 + 200.0)  # within 200 ms of the concentration peak
+        self.assertLess(float(stacked[-1, 0]), float(stacked[record["peak_bin"], 0]))
+        self.assertEqual(record["cell_counts"], {"L": 2, "R": 2, "unknown": 1})
+        with self.assertRaises(KeyError):
+            pulse_current_series(index, "ORN_VA7l", 100.0, 300.0, 68.0)
+        with self.assertRaises(ValueError):
+            pulse_current_series(index, "ORN_DA1", 100.0, 300.0, RATE_MAX_HZ + 1)
+
+
 if __name__ == "__main__":
     unittest.main()
