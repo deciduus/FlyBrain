@@ -105,6 +105,12 @@ def run(plan_path: Path, output: Path) -> dict:
     types, sides, classes = load_annotations(ROOT, ids)
     edge_rule = plan.get("edge_rule")
     zero_edges = np.zeros(0, dtype=np.int64)
+    replacement_weight = 0.0
+    if isinstance(edge_rule, dict):
+        replacement_weight = float(edge_rule["weight"])
+        edge_rule = edge_rule["name"]
+        if not 0.0 <= replacement_weight < 100.0:
+            raise ValueError("replacement weight must be in [0, 100)")
     if edge_rule is not None:
         if edge_rule != "eln_to_pn_electrical":
             raise ValueError("edge_rule must be 'eln_to_pn_electrical'")
@@ -126,9 +132,24 @@ def run(plan_path: Path, output: Path) -> dict:
     if damping_plan is not None and not isinstance(damping_plan, dict):
         raise ValueError("damping must be an object of Damping keyword parameters")
     sign_variant = plan.get("sign_variant", "source")
-    if sign_variant not in ("source", "ambiguous_negative"):
-        raise ValueError("sign_variant must be 'source' or 'ambiguous_negative'")
+    if sign_variant not in ("source", "ambiguous_negative", "unclear_alln_negative"):
+        raise ValueError("sign_variant must be 'source', 'ambiguous_negative' or 'unclear_alln_negative'")
     flip_edges = np.zeros(0, dtype=np.int64)
+    if sign_variant == "unclear_alln_negative":
+        # Literature prior for one class only: antennal-lobe local neurons without a
+        # single fast transmitter prediction are treated as inhibitory (Okada 2009,
+        # Seki 2010: AL local neurons are predominantly GABAergic, then glutamatergic).
+        import pyarrow.feather as feather
+        from doom.transmitters import transmitter_signs
+        nt_frame = feather.read_table(ROOT / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+        consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"]
+        _, uncertain = transmitter_signs(consensus)
+        _, _, classes_for_sign = load_annotations(ROOT, ids)
+        graph_arrays = np.load(graph)
+        edge_sources = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
+        flip_edges = np.flatnonzero((uncertain & (classes_for_sign == "ALLN"))[edge_sources])
+        if not np.all(graph_arrays["weight"][flip_edges] > 0):
+            raise ValueError("Unclear-LN edges are expected to be positive in the source graph")
     if sign_variant == "ambiguous_negative":
         # The source's own declared sensitivity: cells with no single fast transmitter
         # (unclear, missing, modulator-only, conflicting) carry sign -1 instead of +1.
@@ -162,7 +183,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
               "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
               "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
-              "edge_rule": edge_rule, "zeroed_edges": int(len(zero_edges)),
+              "edge_rule": edge_rule, "edge_rule_replacement_weight": replacement_weight, "zeroed_edges": int(len(zero_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
@@ -179,7 +200,8 @@ def run(plan_path: Path, output: Path) -> dict:
         if len(flip_edges):
             model.weight[flip_edges] *= np.float32(-1.0)
         if len(zero_edges):
-            model.weight[zero_edges] = np.float32(0.0)
+            # Zero (declared lower bound) or a fixed measured electrical-coupling equivalent per edge.
+            model.weight[zero_edges] = np.float32(replacement_weight)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])

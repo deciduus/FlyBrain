@@ -1,0 +1,37 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "Adapt-low + eLN rule + literature prior that unclear-transmitter antennal-lobe local neurons are inhibitory. Does the local neuron cluster still self-sustain, and does the Kenyon cell code survive?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; edges from class ALLN cells with consensus acetylcholine onto class ALPN cells set to zero chemical weight. Adaptation: tau 500 ms, b 0.23 (least adapting class, 60.5 percent); no depression. Sign: only class ALLN cells with no single fast transmitter prediction carry -1 (Okada 2009, Seki 2010: AL LNs predominantly GABAergic).",
+  "source_basis": "docs/research/2026-09-13-damping-spec.md stage 2 declaration; Seki et al. 2010 doi:10.1152/jn.00087.2010 Table 1; fit by scripts/fit_adaptation.py.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "the unclear LNs supplied 1.9 million weight-times-spike units onto PNs and 1.6 million onto eLNs in the adapt-low sustained state; making them inhibitory is predicted to lower PN and eLN rates; whether the cluster still sustains is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": "eln_to_pn_electrical",
+  "damping": {
+    "depress_factor": 1.0,
+    "tau_rec_ms": 1006.0,
+    "adapt_b": 0.23,
+    "tau_adapt_ms": 500.0
+  },
+  "sign_variant": "unclear_alln_negative"
+}
