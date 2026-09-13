@@ -30,3 +30,5 @@ The connection makes the model interactive and creates a place to test richer em
 4. **Introduce learning as a separate mechanism.** Select a circuit-grounded plasticity rule and retention test, compare frozen weights with plastic weights, and test after reward removal. Keep this separate from the current fixed-model demonstration.
 
 Natural-reference experiments anchor the design while leaving later software-tool transfer and unfamiliar environments open. A null or unstable result stays in the record and informs the next design decision.
+
+The proposed [visual-orientation protocol](../behavior-next.md) makes the next behavior question concrete, including feedback controls, held-out conditions, and a parallel circuit investigation.
