@@ -128,3 +128,102 @@ the declared limits, so that a run log can show every human-supplied number.
 No calibration against Kenyon cell sparseness, no plume with wind, no palps,
 no adaptation, no DoOR matrix, no full-graph run. Each is a separate declared
 step.
+
+## 6. Temporal transduction, September 13, 2026
+
+Written before the dynamics code ran. Reason: the calibrated brain now
+settles after every odor, but a constant current switched on in one 5 ms bin
+made 82 percent of Kenyon cells fire in the first 200 ms. Real ORN firing
+follows the odor time course through measured transduction kinetics with an
+onset transient and adaptation. Two sources, both read in full text; every
+number below is either printed in the source or marked as a graphical estimate.
+
+### Receptor stage: adaptive two-state Or-Orco model
+
+Gorur-Shandilya, Demir, Long, Clark and Emonet 2017, eLife 6:e27670,
+doi:10.7554/eLife.27670 (PMC5524537; author PDF from the eLife CDN, Methods
+"Modelling" and Figure 8 legend). Fraction a of active receptor complexes and
+free-energy difference epsilon:
+
+    da/dt = (1 - a) w+(S, eps) - a w-(S, eps)                          (their eq. 1)
+    w+(S, eps) = S/(S+Koff) * alpha/(1+exp(eps+log(Kon/Koff))) + Koff/(S+Koff) * alpha/(1+exp(eps))
+    w-(S, eps) = S/(S+Kon)  * alpha/(1+exp(-(eps+log(Kon/Koff)))) + Kon/(S+Kon) * alpha/(1+exp(-eps))
+    d eps/dt = beta (a - a0),  eps >= eps_L                             (their eq. 2)
+
+Printed constants (Figure 8 legend): alpha = 12.5 per s, beta = 1.26 per s,
+eps_L = 0.86, Kon = 0.1 V, Koff = 400 V (PID volt units of their delivery).
+a0 = 1/2 (Figure 8 supplement 1 legend). Their Figure 3 supplement 2 states
+the input nonlinearity as a Hill function with n = 1, which is also the
+static rule of section 3. The steady state of eq. 1 with adaptation gives
+gain inversely proportional to the mean stimulus (Weber-Fechner, exponent -1
+measured in their Figure 3) and a slowdown of transduction with background
+(their Figure 7). Text values used only as checks: mean adaptation acts on
+the preceding 300 ms of stimulus; variance gain control within about 130 ms;
+1 mV of LFP corresponds to about 10 Hz of firing.
+
+Integration: 0.5 ms substeps; eq. 1 advanced exactly for rates held fixed
+within a substep; eq. 2 by forward Euler with the lower bound applied.
+
+Unit declaration: the plume's arbitrary concentration unit is identified with
+the PID volt of that delivery system, so Kon and Koff apply unchanged. This is
+a declared identification, not a calibration; Q in the benchmark is in the
+same unit.
+
+### Spike stage: differentiating filter
+
+Nagel and Wilson 2011, Nature Neuroscience 14:208-216, doi:10.1038/nn.2725
+(PMC3030680, text and figure pages). Text: the odor-to-LFP filter has a single
+lobe of 105 ms half-width and under 10 ms latency; the LFP-to-spike filter is
+biphasic, positive lobe followed by a larger negative lobe, so the spike rate
+tracks the slope of transduction and stays above baseline during a maintained
+response; the fastest responses peak in under 30 ms and end in under 200 ms;
+LFP rise times to plume events are 28 to 32 ms (Figure 8e legend). Figure 3e,
+read from the PMC figure image (graphical): the two lobes are about 40 ms
+apart on a -200 to 200 ms lag axis, with peak magnitudes of roughly +8 and
+-12 spikes per s per mV; the recorded firing to a 1.7 s pulse (Figure 3f)
+peaks near 200 Hz and plateaus near 100 Hz.
+
+Declared filter, in the transduction-positive sign convention:
+
+    x(t) = (a(t) - a_rest) / (1 - a_rest),   a_rest = 1 / (1 + exp(eps_L))
+    slow(t) = low-pass of x with tau_s = 40 ms
+    rate(t) = RATE_MAX * clip(x - rho * slow, 0, 1),   rho = 0.5
+
+tau_s = 40 ms is the graphical lobe separation; rho = 0.5 gives a
+peak-to-plateau ratio of 2, the graphical ratio of Figure 3f. Both carry
+about plus or minus 50 percent. The output nonlinearity is threshold-linear
+(their N) with the declared gain that full activation gives RATE_MAX = 200 Hz
+(Shiu et al. 2024 range); spontaneous firing is not modelled. Rate to current
+is section 3's exact inverse, unchanged.
+
+### Odor pulse time course at a fixed point
+
+Transient continuous-point-source solution of the diffusion equation in still
+air (Crank 1975, chapter 3; textbook, no DOI):
+
+    C(r, t) = Q / (4 pi D r) erfc(r / (2 sqrt(D t))),  t > 0
+
+A pulse is the on-solution minus the same solution started at offset
+(linearity). The rise and fall are governed by diffusion over the sampling
+distance r with the declared diffusivity D, not by an instantaneous step or
+by a delivery device. Their delivery devices (valves switched in 20 to 100 ms;
+Nagel: pulse "slightly smoothed by our odor delivery device") are not
+modelled.
+
+### Probe replacement helper
+
+`pulse_current_series(receptors, orn_type, onset_ms, duration_ms,
+peak_rate_hz, step_ms)` returns one float32 current vector per bin for one
+antennal ORN type, both sides and unknown-side cells alike, with the diffusion
+pulse at a declared distance (default 1 mm, D 5 mm^2/s) whose amplitude is
+found by bisection so that the transduction's peak rate equals
+`peak_rate_hz`. That inversion fits nothing; it chooses the concentration
+scale that the declared model needs for the requested peak. The existing
+olfactory probe can substitute this series for its constant-current schedule.
+
+### Not measured here
+
+The lobe timing and lobe ratio are graphical estimates. The activity-to-rate
+gain, the unit identification and the sampling distance are declared. No
+full-brain run was made; whether the time course reduces the Kenyon cell
+onset burst is the next measurement.

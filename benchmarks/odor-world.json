@@ -7,13 +7,22 @@
     "model": "steady_point_source_diffusion_v1",
     "equation": "C(r) = Q / (4 pi D max(r, r0)); sources superpose by addition",
     "source": "Crank, The Mathematics of Diffusion, 2nd ed., Oxford 1975, ch. 3 (continuous point source, steady state); textbook, no DOI",
-    "declared_limits": ["still air", "no wind or turbulence", "no floor reflection", "no time dependence"]
+    "declared_limits": [
+      "still air",
+      "no wind or turbulence",
+      "no floor reflection",
+      "no time dependence"
+    ]
   },
   "sources": [
     {
       "id": "cva_beacon",
       "odorant": "cis_vaccenyl_acetate",
-      "center_xyz_mm": [12.0, 8.0, 1.5],
+      "center_xyz_mm": [
+        12.0,
+        8.0,
+        1.5
+      ],
       "emission_rate": 1.0,
       "diffusivity_mm2_s": 5.0,
       "source_radius_mm": 0.75,
@@ -23,7 +32,11 @@
     {
       "id": "co2_beacon",
       "odorant": "carbon_dioxide",
-      "center_xyz_mm": [-12.0, 8.0, 1.5],
+      "center_xyz_mm": [
+        -12.0,
+        8.0,
+        1.5
+      ],
       "emission_rate": 1.0,
       "diffusivity_mm2_s": 16.0,
       "source_radius_mm": 0.75,
@@ -37,24 +50,41 @@
     "odorants": {
       "cis_vaccenyl_acetate": {
         "receptor": "Or67d",
-        "orn_types": ["ORN_DA1"],
-        "sources": ["Kurtovic, Widmer, Dickson 2007, doi:10.1038/nature05672", "Couto, Alenius, Dickson 2005, doi:10.1016/j.cub.2005.07.034"]
+        "orn_types": [
+          "ORN_DA1"
+        ],
+        "sources": [
+          "Kurtovic, Widmer, Dickson 2007, doi:10.1038/nature05672",
+          "Couto, Alenius, Dickson 2005, doi:10.1016/j.cub.2005.07.034"
+        ]
       },
       "carbon_dioxide": {
         "receptor": "Gr21a+Gr63a",
-        "orn_types": ["ORN_V"],
-        "sources": ["Suh et al. 2004, doi:10.1038/nature02980", "Jones et al. 2007, doi:10.1038/nature05466"]
+        "orn_types": [
+          "ORN_V"
+        ],
+        "sources": [
+          "Suh et al. 2004, doi:10.1038/nature02980",
+          "Jones et al. 2007, doi:10.1038/nature05466"
+        ]
       }
     },
     "tuning_reference": "Hallem and Carlson 2006, doi:10.1016/j.cell.2006.01.050 (most odorants activate several receptor types; the fallback is not a general code)",
-    "annotation_columns": {"type": "ORN_<glomerulus>", "rootSide": "L / R / unknown", "entryNerve": "AN sampled; MxLbN (palp) excluded"}
+    "annotation_columns": {
+      "type": "ORN_<glomerulus>",
+      "rootSide": "L / R / unknown",
+      "entryNerve": "AN sampled; MxLbN (palp) excluded"
+    }
   },
   "transduction": {
     "rate_rule": "rate(c) = rate_max * c / (c + K); Hill exponent 1, declared from the simple ligand-receptor kinetic model of Nagel and Wilson 2011, doi:10.1038/nn.2725",
     "rate_max_hz": 200.0,
     "rate_floor_hz": 10.0,
     "rate_range_source": "Shiu et al. 2024, doi:10.1038/s41586-024-07763-9, Poisson sensory input at 10-200 Hz",
-    "half_max_concentration": {"cis_vaccenyl_acetate": 0.01, "carbon_dioxide": 0.01},
+    "half_max_concentration": {
+      "cis_vaccenyl_acetate": 0.01,
+      "carbon_dioxide": 0.01
+    },
     "half_max_note": "arbitrary concentration units; declared free parameter of this door, not measured",
     "current_rule": "isolated-cell relation rate = 1000/(2.2 + 20 ln(I/(I-7))) Hz inverted exactly: I = 7 e^x/(e^x - 1), x = (1000/rate - 2.2)/20; below 10 Hz, I scales linearly from 0 to I(10 Hz) = 7.05 (subthreshold)",
     "current_at_rate_max": 53.6
@@ -66,5 +96,36 @@
     "bilateral_reference": "Louis et al. 2008, doi:10.1038/nn2031"
   },
   "output": "C-contiguous float32 current over all 166,700 graph neurons for flybrain.conditioning.step_with_current",
-  "boundary": "No learning rule, decoder, reward, action, cue label or Kenyon cell target takes part. No calibration and no full-brain simulation are performed by this plan."
+  "boundary": "No learning rule, decoder, reward, action, cue label or Kenyon cell target takes part. No calibration and no full-brain simulation are performed by this plan.",
+  "temporal_transduction": {
+    "model": "orco_two_state_adaptive_v1",
+    "receptor_stage": {
+      "equations": "da/dt = (1-a) w+(S,eps) - a w-(S,eps); d eps/dt = beta (a - a0), eps >= eps_L; w+/w- per eqs. 3-4 of the source",
+      "alpha_per_s": 12.5,
+      "beta_per_s": 1.26,
+      "epsilon_low": 0.86,
+      "k_on_pid_v": 0.1,
+      "k_off_pid_v": 400.0,
+      "a0": 0.5,
+      "source": "Gorur-Shandilya et al. 2017, eLife, doi:10.7554/eLife.27670, Figure 8 legend (alpha, beta, eps_L, Kon, Koff) and Figure 8 supplement 1 legend (a0); Methods 'Modelling' for the equations; printed values, not graphical",
+      "unit_declaration": "plume concentration unit identified with the source's PID volt; declared, not calibrated",
+      "integration": "0.5 ms substeps; eq. 1 exact for fixed rates; eq. 2 forward Euler with lower bound"
+    },
+    "spike_stage": {
+      "equations": "x = (a - a_rest)/(1 - a_rest); slow = low-pass(x, tau_s); rate = 200 Hz * clip(x - rho slow, 0, 1)",
+      "tau_s_ms": 40.0,
+      "rho": 0.5,
+      "source": "Nagel and Wilson 2011, doi:10.1038/nn.2725, Figure 3e (biphasic LFP-to-spike filter, lobes about 40 ms apart, negative lobe larger) and Figure 3f (peak about 200 Hz, plateau about 100 Hz); GRAPHICAL ESTIMATES, about plus or minus 50 percent",
+      "text_checks": "odor-to-LFP lobe half-width 105 ms, latency under 10 ms, fastest responses peak under 30 ms and end under 200 ms, plume-event LFP rise times 28-32 ms (Figure 8e legend)",
+      "declared": "activity-to-rate gain (full activation = 200 Hz); spontaneous firing not modelled"
+    },
+    "pulse_time_course": {
+      "equation": "C(r,t) = Q/(4 pi D r) erfc(r/(2 sqrt(D t))), on-solution minus off-solution",
+      "source": "Crank 1975, The Mathematics of Diffusion, ch. 3; textbook, no DOI",
+      "default_distance_mm": 1.0,
+      "default_diffusivity_mm2_s": 5.0,
+      "governs": "rise and decay by diffusion over the sampling distance; delivery-device dynamics not modelled"
+    },
+    "probe_helper": "pulse_current_series(receptors, orn_type, onset_ms, duration_ms, peak_rate_hz, step_ms): amplitude found by bisection on the declared model so the peak rate equals peak_rate_hz; one float32 vector per bin; both sides and unknown-side cells driven alike"
+  }
 }
