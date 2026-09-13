@@ -68,6 +68,24 @@ class DampedKernelTests(unittest.TestCase):
         self.assertTrue(np.all(damping.resource > 0.0))
         self.assertTrue(np.all(damping.resource[damping.resource_time == 0] == 1.0))
 
+    def test_gap_coupling_loads_and_pulls(self):
+        from flybrain.damped import Damping
+        brain = self.NativeBrain(GRAPH)
+        damping = Damping(brain, depress_factor=1.0, adapt_b=0.0)
+        # Two cells with no synapse between them: drive one, couple the other to it.
+        rng = np.random.default_rng(5)
+        a, b = (int(x) for x in rng.choice(brain.n, 2, replace=False))
+        damping.set_gap_junctions(np.array([a, b]), np.array([b, a]), np.array([0.05, 0.05]))
+        current = np.zeros(brain.n, dtype=np.float32)
+        current[a] = 6.0  # below threshold: a depolarizes, b should follow it upward
+        damping.step_with_current(current, 50.0)
+        self.assertGreater(float(brain.v[b]), -52.0 + 0.05)
+        self.assertLess(float(brain.v[a]), -52.0 + 6.0)  # loaded by b, below its isolated asymptote
+        with self.assertRaises(ValueError):
+            damping.set_gap_junctions(np.array([a]), np.array([a]), np.array([0.05]))
+        with self.assertRaises(ValueError):
+            damping.set_gap_junctions(np.array([a]), np.array([b]), np.array([1.5]))
+
     def test_parameter_validation(self):
         from flybrain.damped import Damping
         brain = self.NativeBrain(GRAPH)

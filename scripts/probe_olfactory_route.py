@@ -76,6 +76,35 @@ def electrical_eln_to_eln_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, po
     return np.flatnonzero(eln[sources] & eln[post])
 
 
+def gap_junction_pairs(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray,
+                       coupling: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Symmetric subthreshold coupling between anatomically connected cell pairs.
+
+    coupling keys: eln_to_pn (coefficient seen by the PN), pn_to_eln (seen by the
+    eLN), eln_to_eln (both directions). One coefficient per connected pair, not per
+    contact: a coupling ratio is a pair measurement (Yaksi & Wilson 2010 Fig. 4C/4F;
+    Huang et al. 2010 Fig. 4D).
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    eln = (classes == "ALLN") & (consensus == "acetylcholine")
+    pn = classes == "ALPN"
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    src_list, dst_list, coef_list = [], [], []
+    def add(mask, coefficient):
+        if coefficient is None or coefficient <= 0:
+            return
+        pairs = np.unique(np.stack((sources[mask], post[mask]), axis=1), axis=0)
+        src_list.append(pairs[:, 0]); dst_list.append(pairs[:, 1]); coef_list.append(np.full(len(pairs), coefficient))
+    add(eln[sources] & pn[post], coupling.get("eln_to_pn"))          # PN receives c*(v_eLN - v_PN)
+    add(pn[sources] & eln[post], coupling.get("pn_to_eln"))          # eLN receives c*(v_PN - v_eLN)
+    add(eln[sources] & eln[post], coupling.get("eln_to_eln"))        # both directions via anatomical edges
+    if not src_list:
+        raise ValueError("gap coupling declared but no pairs selected")
+    return np.concatenate(src_list), np.concatenate(dst_list), np.concatenate(coef_list)
+
+
 def electrical_eln_to_pn_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from cholinergic antennal-lobe local neurons onto antennal-lobe projection neurons.
 
@@ -134,6 +163,13 @@ def run(plan_path: Path, output: Path) -> dict:
         zero_edges = electrical_eln_to_pn_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
         if not len(zero_edges):
             raise ValueError("edge rule selected no edges")
+    gap_plan = plan.get("gap_coupling")
+    gap_arrays = None
+    if gap_plan is not None:
+        if not isinstance(gap_plan, dict) or damping_plan is None:
+            raise ValueError("gap_coupling requires a damping block and an object of coefficients")
+        graph_arrays = np.load(graph)
+        gap_arrays = gap_junction_pairs(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, gap_plan)
     eln_eln_weight = plan.get("eln_to_eln_weight")
     eln_eln_edges = np.zeros(0, dtype=np.int64)
     if eln_eln_weight is not None:
@@ -211,6 +247,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
               "edge_rule": edge_rule, "edge_rule_replacement_weight": replacement_weight, "zeroed_edges": int(len(zero_edges)),
               "eln_to_eln_weight": eln_eln_weight, "eln_to_eln_edges": int(len(eln_eln_edges)),
+              "gap_coupling": gap_plan, "gap_pairs": int(len(gap_arrays[0])) if gap_arrays is not None else 0,
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
@@ -235,6 +272,8 @@ def run(plan_path: Path, output: Path) -> dict:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
         damping = Damping(model, **damping_plan) if damping_plan is not None else None
+        if damping is not None and gap_arrays is not None:
+            damping.set_gap_junctions(*gap_arrays)
         rows = len(codes)
         counts = np.zeros((rows, len(selected)), dtype=np.int32)
         totals = np.zeros(rows, dtype=np.int64)

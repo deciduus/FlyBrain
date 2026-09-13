@@ -42,7 +42,9 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
     function = library.neural_advance_damped
     function.argtypes = ([ctypes.c_int] + [ctypes.c_void_p] * 11 + [ctypes.c_int, ctypes.c_float] +
                          [ctypes.c_void_p] * 5 + [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
-                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float])
+                                                  ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
+                                                  ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                                  ctypes.c_void_p, ctypes.c_void_p])
     function.restype = None
     _library = function
     return function
@@ -70,11 +72,43 @@ class Damping:
         self.resource = np.ones(n, dtype=np.float32)
         self.resource_time = np.zeros(n, dtype=np.int64)
         self.adapt = np.zeros(n, dtype=np.float32)
+        self.gap_cells = np.zeros(0, dtype=np.int32)
+        self.gap_ptr = np.zeros(1, dtype=np.int64)
+        self.gap_post = np.zeros(0, dtype=np.int32)
+        self.gap_coef = np.zeros(0, dtype=np.float32)
+        self.gap_current = np.zeros(n, dtype=np.float32)
         self.kernel = load_kernel()
+
+    def set_gap_junctions(self, source: np.ndarray, target: np.ndarray, coefficient: np.ndarray) -> dict[str, int]:
+        """Declare subthreshold electrical coupling: target receives c*(v_source - v_target).
+
+        Pass both directions for a symmetric junction. Coefficients are measured
+        coupling ratios in (0, 1). Replaces any previous declaration.
+        """
+        source = np.asarray(source, dtype=np.int64).ravel()
+        target = np.asarray(target, dtype=np.int64).ravel()
+        coefficient = np.asarray(coefficient, dtype=np.float64).ravel()
+        n = int(self.brain.n)
+        if not (len(source) == len(target) == len(coefficient)) or len(source) == 0:
+            raise ValueError("gap junction arrays must be non-empty and aligned")
+        if source.min() < 0 or target.min() < 0 or source.max() >= n or target.max() >= n or np.any(source == target):
+            raise ValueError("gap junction indices must be distinct valid neurons")
+        if not np.isfinite(coefficient).all() or np.any(coefficient <= 0) or np.any(coefficient >= 1):
+            raise ValueError("coupling coefficients must lie in (0, 1)")
+        order = np.argsort(target, kind="stable")
+        target, source, coefficient = target[order], source[order], coefficient[order]
+        cells, starts = np.unique(target, return_index=True)
+        self.gap_cells = np.ascontiguousarray(cells, dtype=np.int32)
+        self.gap_ptr = np.ascontiguousarray(np.append(starts, len(target)), dtype=np.int64)
+        self.gap_post = np.ascontiguousarray(source, dtype=np.int32)
+        self.gap_coef = np.ascontiguousarray(coefficient, dtype=np.float32)
+        self.gap_current = np.zeros(n, dtype=np.float32)
+        return {"coupled_cells": int(len(cells)), "gap_edges": int(len(target))}
 
     def parameters(self) -> dict[str, float]:
         return {"depress_factor": self.depress_factor, "tau_rec_ms": self.tau_rec_ms,
-                "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms}
+                "adapt_b": self.adapt_b, "tau_adapt_ms": self.tau_adapt_ms,
+                "gap_coupled_cells": int(len(self.gap_cells)), "gap_edges": int(len(self.gap_post))}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -97,7 +131,9 @@ class Damping:
         self.kernel(brain.n, *[value.ctypes.data for value in arrays], steps, brain.dt,
                     *[value.ctypes.data for value in (brain.counts, brain.active, brain.active_flag, brain.nactive, brain.last)],
                     self.resource.ctypes.data, self.resource_time.ctypes.data, self.depress_factor, self.tau_rec_ms,
-                    self.adapt.ctypes.data, self.adapt_b, self.tau_adapt_ms)
+                    self.adapt.ctypes.data, self.adapt_b, self.tau_adapt_ms,
+                    int(len(self.gap_cells)), self.gap_cells.ctypes.data, self.gap_ptr.ctypes.data,
+                    self.gap_post.ctypes.data, self.gap_coef.ctypes.data, self.gap_current.ctypes.data)
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))
