@@ -71,3 +71,32 @@ No conditioning experiment, cue partition or learning outcome takes part in
 this calibration. If stage 1 meets all three targets, it becomes the declared
 brain configuration for the next conditioning attempt; if it fails, stage 2
 is sourced and declared before it runs.
+
+## Addendum, September 13, 2026: measured pathway correction
+
+Written before its evaluation run. Stage 1 met the settling target and failed
+the sparseness targets ([finding](../findings/2026-09-13-damping-stage1.md)).
+The [ignition-origin finding](../findings/2026-09-13-ignition-origin.md) showed
+the source's per-contact gain is right at the measured ORN-to-PN synapse
+(proxy 0.30 versus measured 0.31 of threshold) and that the burst spreads
+across the lobe within 10 ms through cholinergic local neurons.
+
+Yaksi and Wilson 2010 (doi:10.1016/j.neuron.2010.08.041, retrieved from
+PubMed Central) recorded eLN-to-PN pairs: blocking chemical transmission
+with cadmium did not weaken PN responses, mecamylamine had no effect, and
+the connections were completely abolished in shakB2 gap-junction mutants.
+Coupling coefficients were reported as small.
+
+Declared correction, applied by rule from the retained annotation:
+
+- source cells: annotation class ALLN with consensus transmitter acetylcholine
+- target cells: annotation class ALPN
+- every edge from a source to a target gets chemical weight zero
+
+The electrical coupling that replaces it is not modeled, because its
+coefficient is reported only graphically and modeling it would require an
+invented number. This is a declared lower bound on lateral excitation.
+eLN-to-inhibitory-LN transmission, which the same recordings found largely
+chemical, is unchanged. Stage 1 depression stays on. A no-depression control
+with the same edge rule separates the two changes. Calibration targets and
+their exclusion of any conditioning outcome are unchanged.
