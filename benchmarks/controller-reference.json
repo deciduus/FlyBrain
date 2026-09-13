@@ -1,0 +1,42 @@
+{
+  "schema": "flybrain.bench.plan.v1",
+  "name": "controller-reference",
+  "experiment": "controller_interventions",
+  "parameters": {
+    "seeds": [0, 1, 2],
+    "duration_s": 1.5,
+    "pulse_start_s": 0.5,
+    "pulse_duration_s": 0.02,
+    "pulse_weight_multiple": 2.0,
+    "pulse_direction": [0.0, 1.0, 0.0],
+    "sample_every_steps": 100,
+    "descending_signal": [1.0, 1.0],
+    "repeat_seed": 0
+  },
+  "research": {
+    "question": "How does the inherited corrective output change the effect of a fixed lateral push in this simulated body?",
+    "hypothesis": "Disabling corrective output may change the push response; the sign and magnitude need to be measured for each controller initialization.",
+    "rationale": "Replicate the September 12 reference experiment in the reusable bench. Earlier results are already known, so this is a replication and infrastructure check, not a new blind prediction.",
+    "success_criteria": [
+      "Technical checks pass, including matched pre-pulse trajectories, deterministic repeat, verified force target, and zero ablated output.",
+      "Retain per-seed paired effects and correction engagement, including mixed or null outcomes.",
+      "Compare the replicated metrics with the historical record before using this implementation as the next reference."
+    ],
+    "limitations": [
+      "Three controller seeds and one force schedule do not establish generalization.",
+      "The intervention removes hand-authored corrective output, not all sensory feedback or a biological neuron population.",
+      "Inversion duration is a geometric proxy; actuator work is not metabolism; recovery time is not measured.",
+      "This experiment contains no connectome, plasticity, active inference, or causal reasoning by the controller."
+    ],
+    "claim_scope": "simulation_mechanism",
+    "biological_basis": [
+      "FlyGym provides an articulated fly body and a locomotion scaffold informed by recorded stepping.",
+      "Fly proprioception research motivates studying sensory correction separately from gait coordination; it does not validate this software ablation as a biological lesion."
+    ],
+    "engineering_assumptions": [
+      "Fixed gait oscillators, recorded stepping templates, correction rules, adhesion scheduling, and position actuators.",
+      "Full versus zero correction vectors, a world-coordinate force pulse, and identical initialization rules.",
+      "Exact simulator state used by the inherited controller and measurement apparatus."
+    ]
+  }
+}

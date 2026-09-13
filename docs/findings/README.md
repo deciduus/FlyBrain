@@ -1,0 +1,32 @@
+# Findings and research decisions
+
+Keep the observation, interpretation, and next decision separate. The bench saves measured runs; these notes explain what we think the evidence supports and how that changes the next experiment.
+
+## Current findings
+
+| Record | Evidence | Interpretation | Next decision |
+| --- | --- | --- | --- |
+| [Initial controller intervention](../controller-research.md#first-measurement-september-12-2026) | Thirteen trials; corrective-output manipulation and repeatability verified; small, mixed paired effects | This particular force schedule did not demonstrate a consistent benefit from corrective output. It does not establish equivalence or biological fidelity. | Preserve the reference and test the next model against declared alternative conditions. |
+| [Bench reference replication](2026-09-12-bench-reference.md) | The modular reference reproduces the earlier paired effects and passes the technical checks | The measurement pipeline now preserves individual attempts and their assumptions. Replication does not add a learning or biological-fidelity result. | Keep the reference and declare a discriminating sensory/controller experiment. |
+
+Bench runs have their own `report.md`, raw trial records, and append-only notes. A new observation should cite the run ID and conditions. If an interpretation changes, add a new dated note explaining why; retain the earlier interpretation and its evidence.
+
+## Claim discipline
+
+- **Observed in the simulation:** a measured result under a named configuration and implementation.
+- **Biological evidence:** what a cited experiment or anatomical dataset actually measured, including preparation and limits.
+- **Biological hypothesis:** a proposed mapping from a simulated mechanism to the animal, with a discriminating test.
+- **Engineering choice:** a useful controller, sensor approximation, reward, latent variable, adapter, or metric supplied by us.
+- **Design inspiration:** an idea worth testing, with no claim that its source mechanism has transferred.
+
+Terms such as belief, goal, curiosity, and prediction are working descriptions. Their use does not establish that a particular neural circuit performs the computation we have assigned to it. Free-energy, causal, and reinforcement-learning frameworks remain options to compare with alternatives.
+
+For a finding, record:
+
+1. What was tested and why, including whether the outcome was already known.
+2. What the data show, with run IDs, units, conditions, and validation status.
+3. What interpretation follows and which competing explanations remain.
+4. What evidence would change that interpretation.
+5. The next action: retain, revise, investigate, or stop a hypothesis.
+
+A technical failure means the measurement is unavailable or invalid. It is not a failed biological hypothesis. A technically valid null or mixed result belongs in the record alongside a positive result.

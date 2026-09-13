@@ -1,0 +1,37 @@
+{
+  "schema": "flybrain.bench.plan.v1",
+  "name": "controller-smoke",
+  "experiment": "controller_interventions",
+  "parameters": {
+    "seeds": [0],
+    "duration_s": 0.65,
+    "pulse_start_s": 0.5,
+    "pulse_duration_s": 0.02,
+    "pulse_weight_multiple": 2.0,
+    "pulse_direction": [0.0, 1.0, 0.0],
+    "sample_every_steps": 100,
+    "descending_signal": [1.0, 1.0],
+    "repeat_seed": 0
+  },
+  "research": {
+    "question": "Does the configurable experiment complete and preserve its evidence through the bench interface?",
+    "hypothesis": "A shorter, single-seed trial suite should retain the same technical invariants.",
+    "rationale": "A small execution check for configuration and persistence. Its outcome window differs from the reference suite.",
+    "success_criteria": [
+      "Five trials complete, including the deterministic repeat, with all technical checks passing.",
+      "The comparison tool identifies different seeds and duration instead of treating this as a matched efficacy benchmark."
+    ],
+    "limitations": [
+      "Infrastructure smoke test only; no scientific benefit or generalization claim.",
+      "The short post-pulse window differs from the reference and must not be pooled with it."
+    ],
+    "claim_scope": "infrastructure_validation",
+    "biological_basis": [
+      "Uses the same body and inherited locomotion scaffold as the reference; adds no biological mechanism."
+    ],
+    "engineering_assumptions": [
+      "One controller seed and a deliberately shortened observation window.",
+      "Same synthetic force and corrective-output intervention as the reference."
+    ]
+  }
+}

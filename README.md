@@ -70,6 +70,17 @@ The active [controller research protocol](docs/controller-research.md) separates
 
 See [next experiments](docs/next-experiments.md) for the broader brain-first rationale, candidate circuits, and connections to the earlier biomimicry inquiry.
 
+## Record and compare experiments
+
+The modular [experiment bench](docs/bench-guide.md) saves a separate attempt for every run: declared assumptions and parameters, source/version fingerprints, raw trial measurements, technical checks, and append-only findings. Its first plugin reproduces the fixed-controller intervention; future plugins can use other models and environments.
+
+```powershell
+.\.runtime\flygym\Scripts\python.exe -m flybrain.bench run benchmarks/controller-smoke.json
+.\.runtime\flygym\Scripts\python.exe -m flybrain.bench list
+```
+
+The smoke plan checks the pipeline. The longer `benchmarks/controller-reference.json` plan replicates the known 13-trial reference. Neither introduces learning. See [findings and next decisions](docs/findings/README.md) and the [outside research ledger](docs/external-research.md) for evidence, candidate tools, and the distinction between biological constraints and our engineering choices.
+
 ## Stack and remaining candidates
 
 | Component | Candidate | Reason to investigate |

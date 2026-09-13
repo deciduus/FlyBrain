@@ -46,7 +46,7 @@ Run it independently of the browser service from the project directory:
 .\.runtime\flygym\Scripts\python.exe .\scripts\runtime_probe\probe_controller_interventions.py
 ```
 
-It writes raw trials, trajectories, paired effects, and technical validation to `outputs/probe/controller_interventions.json`. This is a headless research probe; it does not alter the playground's controller or controls.
+This command now runs the reusable [controller-reference plan](../benchmarks/controller-reference.json) through the [experiment bench](bench-guide.md), retaining raw trials, trajectories, paired effects, and technical validation in a unique directory under `outputs/bench`. It prints that directory on completion. The original `outputs/probe/controller_interventions.json` remains the historical record discussed below. This is a headless research probe; it does not alter the playground's controller or controls.
 
 | Condition | Full corrective output | Corrective output disabled |
 | --- | --- | --- |

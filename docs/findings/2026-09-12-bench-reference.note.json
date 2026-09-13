@@ -1,0 +1,14 @@
+{
+  "schema": "flybrain.bench.note.v1",
+  "observation": "The controller-reference attempt 20260913T042006233619Z-controller-reference-c6017d770f completed 13 trials with all 16 Boolean technical gates passing. Comparison with outputs/probe/controller_interventions.json found exact agreement across 45,127 shared numeric trial values and the paired-effects, correction-engagement, and pre-pulse analysis sections. Timing fields and one descriptive mass-selection label were excluded explicitly. Tilt interactions were -0.134580, +0.184636, and +0.096304 degrees for seeds 0, 1, and 2; all inversion durations were zero. The five-trial smoke attempt 20260913T042259443991Z-controller-smoke-b2b0b95e30 also passed its checks and was correctly labeled an exploratory comparison because seeds and duration differ. Evidence is retained in outputs/bench-comparisons/reference-replication.json and reference-vs-smoke.json.",
+  "interpretation": "The extracted experiment preserves the historical physical measurements and provides reusable records. The chosen force schedule still yields small, mixed corrective-output effects; it demonstrates neither a consistent benefit nor equivalence. No neural model, learning, or biological lesion result is added.",
+  "limitations": [
+    "This is replication of a known outcome, not a new blind prediction.",
+    "Three controller initializations and one pulse schedule do not establish generalization.",
+    "Full and ablated controllers can differ before the push, so the effect concerns the whole trial.",
+    "Plan and source hashes are not a complete archive of dependencies, downloaded assets, or hardware.",
+    "The shorter smoke window does not support a controller efficacy ranking."
+  ],
+  "next_action": "Retain the reference. Specify biologically supported leg/body observations and our sensor/action assumptions, then select a controller hypothesis that can be distinguished from simpler feedback or action-agnostic alternatives on perturbations excluded from fitting. Measure the added component's CPU/GPU/memory cost separately.",
+  "claim_scope": "simulation_mechanism"
+}
