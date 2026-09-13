@@ -1,0 +1,24 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "Does the source model's own declared sign sensitivity (ambiguous-transmitter cells as inhibitory instead of excitatory) remove olfactory ignition or the persistent antennal-lobe core?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types), both sides together; sign variant ambiguous_negative; weight scales 1.0 and 0.35. Nothing else changes.",
+  "source_basis": "doom/transmitters.py in the retained source declares ambiguous_sign as a sensitivity parameter (+1 default, -1 alternative) and its audit runs an ambiguous_sign_reversed condition. Cells affected are those with no single fast transmitter prediction: unclear, missing, modulator-only, conflicting.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [1.0, 0.35],
+  "sign_variant": "ambiguous_negative",
+  "readout_types": ["APL", "MBON11", "PPL101"],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "ambiguous-source cells carry about 2 percent of total absolute weight; within the identified 563-cell core they carry 38 of 320 thousand positive units, so ignition at scale 1.0 is predicted to persist",
+    "whether the core survives at 0.35 with the flipped sign is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain per condition; no learning, body, encoder, action or reward. The sign flip is the source's declared alternative, not a receptor measurement."
+}

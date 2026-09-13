@@ -88,6 +88,23 @@ def run(plan_path: Path, output: Path) -> dict:
     scales = [float(x) for x in plan.get("weight_scales", [1.0])]
     if any(not (0.0 < x <= 1.0) for x in scales) or len(set(scales)) != len(scales):
         raise ValueError("weight_scales must be unique values in (0, 1]")
+    sign_variant = plan.get("sign_variant", "source")
+    if sign_variant not in ("source", "ambiguous_negative"):
+        raise ValueError("sign_variant must be 'source' or 'ambiguous_negative'")
+    flip_edges = np.zeros(0, dtype=np.int64)
+    if sign_variant == "ambiguous_negative":
+        # The source's own declared sensitivity: cells with no single fast transmitter
+        # (unclear, missing, modulator-only, conflicting) carry sign -1 instead of +1.
+        import pyarrow.feather as feather
+        from doom.transmitters import transmitter_signs
+        nt_frame = feather.read_table(ROOT / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+        consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"]
+        _, uncertain = transmitter_signs(consensus)
+        graph_arrays = np.load(graph)
+        edge_sources = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
+        flip_edges = np.flatnonzero(uncertain[edge_sources])
+        if not np.all(graph_arrays["weight"][flip_edges] > 0):
+            raise ValueError("Ambiguous-source edges are expected to be positive in the source graph")
     kc = np.flatnonzero(np.char.startswith(types.astype(str), plan["kc_prefix"]))
     readouts = {}
     for name in plan["readout_types"]:
@@ -106,7 +123,9 @@ def run(plan_path: Path, output: Path) -> dict:
               "selection_rule": plan["selection_rule"], "stimulus_current": current,
               "isolated_cell_rate_hz": float(isolated_rate_hz(current)),
               "windows_ms": {k: [v[0] * dt, v[1] * dt] for k, v in win.items()},
-              "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
+              "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
+              "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)),
+              "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
     started = time.perf_counter()
@@ -118,6 +137,8 @@ def run(plan_path: Path, output: Path) -> dict:
         currents[1, cells] = current
         codes = schedule(plan, stimulated)
         model = NativeBrain(graph)
+        if len(flip_edges):
+            model.weight[flip_edges] *= np.float32(-1.0)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])

@@ -36,6 +36,18 @@ fires at 330 Hz. All conditioning arms ran inside that state, so the rule's
 timing terms never mattered. No intermediate regime exists in this proxy.
 Any fix is a declared physiological hypothesis (see backlog row 1).
 
+The [olfactory route finding](findings/2026-09-13-olfactory-route.md) then
+used the fly's own input door: all 53 ORN types ignite the proxy at the source
+weight with a 100 percent Kenyon cell response. The
+[olfactory calibration finding](findings/2026-09-13-olfactory-calibration.md)
+tested the source's free weight (0.7 to 0.15) and its declared ambiguous-sign
+option. Neither yields a settled, sparse, odor-specific regime. A persistent
+antennal-lobe loop between cholinergic local neurons and projection neurons
+survives to the lowest scale. Published paired recordings say that lateral
+excitation is electrical and that the proxy lacks depression and adaptation.
+The next step must declare one of those mechanisms with published parameters
+and calibrate it on olfactory targets only.
+
 **Previous sprint outcome:** the candidate rule and saved parameters work mechanically,
 but this attempt does not establish selective learning. Forward, backward,
 unpaired and no-teacher-current conditions all depress all 792 selected edges
@@ -59,7 +71,7 @@ by itself specify receptor chemistry, learning dynamics or natural motor control
 
 | Priority | Next investigation | Evidence needed before progressing |
 | --- | --- | --- |
-| 1 | **Done:** endogenous teacher activity, cue spread and saturation are all one cause, global ignition. **Next:** declare and test a mechanism that gives the proxy a stable low-activity regime in which a sparse cue reaches the MBON without ignition (candidates: inhibitory/adaptation balance, weight scaling, slow modulatory action for dopamine-class edges). Calibration data must be separate from the conditioning evaluation; keep both existing runs as fixed comparators. |
+| 1 | **Done:** global ignition explains the conditioning result; uniform weight scaling and the source's ambiguous-sign option are ruled out as sufficient fixes. **Next:** declare one physiological mechanism with published parameters, either activity-dependent damping in every neuron (short-term synaptic depression, spike-frequency adaptation) or a paired-recording-based correction of excitatory local neuron output. Calibration targets: no sustained activity 1 s after odor offset, 5 to 10 percent Kenyon cell responders, odor-specific responder sets. No conditioning outcome may inform it; keep all existing runs as fixed comparators. |
 | 2 | Compare justified visual geometry and early sensory dynamics as separate hypotheses | Head registration, angular coverage and stimulus-response checks; no fit to the already inspected orientation evaluation alone. |
 | 3 | Test a learned sensory association that changes a meaningful action | Distinct training/evaluation cues, frozen/unpaired controls, reset of transient activity, delayed retention, reversal and changed-condition trials; account for the gait adapter's contribution. |
 | 4 | Extend coherent individual persistence | Brain, plastic parameters, decoder, sensory adaptation, body and world resume together in a fresh process with matching continuation. |
