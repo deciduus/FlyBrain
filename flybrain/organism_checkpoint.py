@@ -57,7 +57,10 @@ SCHEMA = "flybrain.organism_checkpoint"
 VERSION = 1
 SECTIONS = ("neural", "damping", "plasticity", "decoder", "controller", "body", "world")
 
-_DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": np.float32}
+_DAMPING_ARRAYS = {"resource": np.float32, "resource_time": np.int64, "adapt": np.float32, "gap_current": np.float32}
+# Gap-junction declaration arrays have variable length (one entry per coupled cell or pair).
+_DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": np.int32, "gap_coef": np.float32}
+_DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -146,6 +149,11 @@ def _capture_damping(damping: Any, brain: Any, kernel_binary: str | os.PathLike[
         if value.dtype != dtype or value.shape != (int(brain.n),):
             raise ValueError(f"damping.{name} has an unexpected dtype or shape")
         arrays[f"damping.{name}"] = np.ascontiguousarray(value).copy()
+    for name, dtype in _DAMPING_GAP_ARRAYS.items():
+        value = np.asarray(getattr(damping, name))
+        if value.dtype != dtype or value.ndim != 1:
+            raise ValueError(f"damping.{name} has an unexpected dtype or shape")
+        arrays[f"damping.{name}"] = np.ascontiguousarray(value).copy()
     metadata = {
         "parameters": damping.parameters(),
         "neuron_count": int(brain.n),
@@ -157,7 +165,7 @@ def _capture_damping(damping: Any, brain: Any, kernel_binary: str | os.PathLike[
 
 def _validate_damping_arrays(arrays: dict[str, np.ndarray], metadata: dict[str, Any], n: int, cursor: int) -> None:
     parameters = metadata.get("parameters")
-    if not isinstance(parameters, dict) or set(parameters) != {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms"}:
+    if not isinstance(parameters, dict) or set(parameters) != _DAMPING_PARAMETERS:
         raise ValueError("damping parameters are incomplete")
     for name, value in parameters.items():
         _finite_scalar(value, f"damping parameter {name}")
@@ -176,6 +184,21 @@ def _validate_damping_arrays(arrays: dict[str, np.ndarray], metadata: dict[str, 
         raise ValueError("damping resource_time must lie within the neural clock")
     if not np.isfinite(adapt).all() or np.any(adapt < 0.0):
         raise ValueError("damping adaptation must be finite and nonnegative")
+    for name, dtype in _DAMPING_GAP_ARRAYS.items():
+        value = arrays.get(f"damping.{name}")
+        if value is None or value.dtype != dtype or value.ndim != 1:
+            raise ValueError(f"damping gap array {name} is missing or malformed")
+    cells, ptr, post, coef = (arrays[f"damping.{k}"] for k in ("gap_cells", "gap_ptr", "gap_post", "gap_coef"))
+    if len(ptr) != len(cells) + 1 or ptr[0] != 0 or ptr[-1] != len(post) or len(post) != len(coef) or np.any(np.diff(ptr) < 0):
+        raise ValueError("damping gap junction arrays are inconsistent")
+    if len(cells) and (cells.min() < 0 or cells.max() >= n or post.min() < 0 or post.max() >= n):
+        raise ValueError("damping gap junction indices are outside the graph")
+    if not np.isfinite(coef).all() or np.any(coef <= 0.0) or np.any(coef >= 1.0):
+        raise ValueError("damping gap coefficients must lie in (0, 1)")
+    if not np.isfinite(arrays["damping.gap_current"]).all():
+        raise ValueError("damping gap current must be finite")
+    if parameters["gap_coupled_cells"] != len(cells) or parameters["gap_edges"] != len(post):
+        raise ValueError("damping gap junction counts do not match the arrays")
 
 
 def _capture_neural(brain: Any, scratch_dir: Path) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
@@ -705,6 +728,8 @@ def load_organism_checkpoint(
         if damping is not None:
             for name in _DAMPING_ARRAYS:
                 getattr(damping, name)[:] = arrays[f"damping.{name}"]
+            for name in _DAMPING_GAP_ARRAYS:
+                setattr(damping, name, np.ascontiguousarray(arrays[f"damping.{name}"]).copy())
             restored.append("damping")
         if decoder is not None:
             decoder.rates = arrays["decoder.rates"].copy()
