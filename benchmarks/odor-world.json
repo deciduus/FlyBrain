@@ -1,0 +1,70 @@
+{
+  "schema": "flybrain.odor_world.plan.v1",
+  "name": "odor-world",
+  "spec": "docs/research/2026-09-13-odor-world-spec.md",
+  "status": "declared interface; unit-tested on synthetic arrays; no full-graph run",
+  "plume": {
+    "model": "steady_point_source_diffusion_v1",
+    "equation": "C(r) = Q / (4 pi D max(r, r0)); sources superpose by addition",
+    "source": "Crank, The Mathematics of Diffusion, 2nd ed., Oxford 1975, ch. 3 (continuous point source, steady state); textbook, no DOI",
+    "declared_limits": ["still air", "no wind or turbulence", "no floor reflection", "no time dependence"]
+  },
+  "sources": [
+    {
+      "id": "cva_beacon",
+      "odorant": "cis_vaccenyl_acetate",
+      "center_xyz_mm": [12.0, 8.0, 1.5],
+      "emission_rate": 1.0,
+      "diffusivity_mm2_s": 5.0,
+      "source_radius_mm": 0.75,
+      "enabled": true,
+      "note": "co-located with the landmark cylinder default; D and Q are declared placeholders in arbitrary units, not measured"
+    },
+    {
+      "id": "co2_beacon",
+      "odorant": "carbon_dioxide",
+      "center_xyz_mm": [-12.0, 8.0, 1.5],
+      "emission_rate": 1.0,
+      "diffusivity_mm2_s": 16.0,
+      "source_radius_mm": 0.75,
+      "enabled": false,
+      "note": "D of 16 mm^2/s is the order of CO2 in air (0.16 cm^2/s); no PubMed-verifiable source was found for that number, so it is declared, not cited"
+    }
+  ],
+  "receptor_mapping": {
+    "intended": "DoOR 2.0 consensus response matrix, Munch and Galizia 2016, doi:10.1038/srep21841",
+    "status": "minimal_declared_two_odorant_fallback; DoOR not available offline and not fetched",
+    "odorants": {
+      "cis_vaccenyl_acetate": {
+        "receptor": "Or67d",
+        "orn_types": ["ORN_DA1"],
+        "sources": ["Kurtovic, Widmer, Dickson 2007, doi:10.1038/nature05672", "Couto, Alenius, Dickson 2005, doi:10.1016/j.cub.2005.07.034"]
+      },
+      "carbon_dioxide": {
+        "receptor": "Gr21a+Gr63a",
+        "orn_types": ["ORN_V"],
+        "sources": ["Suh et al. 2004, doi:10.1038/nature02980", "Jones et al. 2007, doi:10.1038/nature05466"]
+      }
+    },
+    "tuning_reference": "Hallem and Carlson 2006, doi:10.1016/j.cell.2006.01.050 (most odorants activate several receptor types; the fallback is not a general code)",
+    "annotation_columns": {"type": "ORN_<glomerulus>", "rootSide": "L / R / unknown", "entryNerve": "AN sampled; MxLbN (palp) excluded"}
+  },
+  "transduction": {
+    "rate_rule": "rate(c) = rate_max * c / (c + K); Hill exponent 1, declared from the simple ligand-receptor kinetic model of Nagel and Wilson 2011, doi:10.1038/nn.2725",
+    "rate_max_hz": 200.0,
+    "rate_floor_hz": 10.0,
+    "rate_range_source": "Shiu et al. 2024, doi:10.1038/s41586-024-07763-9, Poisson sensory input at 10-200 Hz",
+    "half_max_concentration": {"cis_vaccenyl_acetate": 0.01, "carbon_dioxide": 0.01},
+    "half_max_note": "arbitrary concentration units; declared free parameter of this door, not measured",
+    "current_rule": "isolated-cell relation rate = 1000/(2.2 + 20 ln(I/(I-7))) Hz inverted exactly: I = 7 e^x/(e^x - 1), x = (1000/rate - 2.2)/20; below 10 Hz, I scales linearly from 0 to I(10 Hz) = 7.05 (subthreshold)",
+    "current_at_rate_max": 53.7
+  },
+  "bilateral_sampling": {
+    "sample_points": "left and right funiculus (third antennal segment), Stocker 1994, doi:10.1007/BF00305372",
+    "body_bodies": "FlyGym l_funiculus / r_funiculus, Wang-Chen et al. 2024, doi:10.1038/s41592-024-02497-y (helper untested without a body)",
+    "unknown_side_rule": "rate at the mean of the two concentrations; declared",
+    "bilateral_reference": "Louis et al. 2008, doi:10.1038/nn2031"
+  },
+  "output": "C-contiguous float32 current over all 166,700 graph neurons for flybrain.conditioning.step_with_current",
+  "boundary": "No learning rule, decoder, reward, action, cue label or Kenyon cell target takes part. No calibration and no full-brain simulation are performed by this plan."
+}
