@@ -90,7 +90,7 @@ hardware evidence, beyond a simulated mesh.
 | Body sensation | Physical observations and the gait's inherited contact feedback are available | Declared neural afferent mappings and intervention evidence |
 | Wings | Separate tethered articulation probe has measured joint response | Forces, sensory feedback and neural wing control integrated with the organism |
 | Antennae | Functional sensing/articulation branch documented | Anatomical mounts, sensory models, circuit interfaces and measured contribution |
-| Continuous identity | Neural state persists during a running trial; two [fresh-process continuation runs](findings/2026-09-13-neural-persistence.md) match exactly | Coherent body/controller/environment restoration, longer and more varied continuation tests |
+| Continuous identity | Neural state persists during a running trial; two [fresh-process neural runs](findings/2026-09-13-neural-persistence.md) and two [whole-organism runs](findings/2026-09-13-organism-persistence.md) (brain, damping, plasticity, decoder, controller, body) match exactly | Full-graph brain and body in one process or one bridge-level file, live service save/resume, longer and more varied continuation tests |
 | Learning and retention | [Isolated candidate plasticity and parameter persistence](findings/2026-09-13-conditioning.md) implemented and measured; all four plastic arms depress the full selected edge set, including without teacher current | A physiologically justified mechanism with timing/cue specificity, useful acquisition, delayed retention and changed-condition evidence |
 | Transfer and capability exploration | Research branches and candidate bounded tasks documented | Measured competence and transfer with adapter contributions accounted for |
 
