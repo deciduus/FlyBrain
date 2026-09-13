@@ -126,6 +126,22 @@ An eventual robot would need its own feasible actuator and sensor specification,
 power budget, calibration and hardware trials. Current fly geometry and joint
 control are inputs to that design investigation, not a robot-ready specification.
 
+### Antennae as a future sensing and action branch
+
+The user identified antennae as future scope on September 13. Treat this as a
+functional embodiment study: specify attachment frames, articulation and motion,
+then test how sensor pose changes the available observations. Candidate studies
+include odor sampling, contact and airflow-related mechanical sensing. Select
+their transduction models, sensory cell populations and neural interfaces from
+biological evidence before implementation; these capabilities are not supplied
+by the present visual proxy or an ornamental antenna mesh.
+
+Keep each modality separable in the benchmark. Preserve physical units, sensor
+location, latency, noise and adaptation assumptions. Test stationary versus
+movable sensors and missing or conflicting cues before attributing an advantage
+to active sensing. This remains future scope while the visual/body baseline and
+minimal landmark arena are established.
+
 ## 2. Transfer to a non-LLM software/tool harness
 
 **Status: documented for later.** This branch does not begin by attaching the fly

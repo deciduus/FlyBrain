@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Any
 
+from flybrain.landmark import CylindricalLandmark, LandmarkConfig
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CACHE_ROOT = PROJECT_ROOT / ".runtime" / ".cache"
@@ -72,7 +74,9 @@ class _QueuedCommand:
 class FlyRuntime:
     """Own MuJoCo state, controller state, and OpenGL rendering on one thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, landmark: LandmarkConfig | None = None) -> None:
+        if landmark is not None and not isinstance(landmark, LandmarkConfig):
+            raise TypeError("landmark must be a LandmarkConfig or None.")
         self._lock = threading.RLock()
         self._commands: Queue[_QueuedCommand] = Queue(maxsize=16)
         self._stop = threading.Event()
@@ -80,6 +84,17 @@ class FlyRuntime:
             target=self._run, name="flygym-simulation", daemon=True
         )
         self._frame_jpeg: bytes | None = None
+        self._arena_frame_jpeg: bytes | None = None
+        self._landmark_config = landmark
+        self._landmark_sensor = (
+            CylindricalLandmark(landmark) if landmark is not None else None
+        )
+        self._landmark_geometry: dict[str, Any] | None = None
+        coordinate_system = {
+            "position_units": "mm",
+            "angle_units": "radians",
+            "axes": "+X initial forward; +Y positive yaw direction; +Z up",
+        }
         self._state: dict[str, Any] = {
             "status": "initializing",
             "paused": True,
@@ -100,12 +115,21 @@ class FlyRuntime:
             "trial_complete": False,
             "pause_reason": "reset",
             "frame_id": 0,
+            "arena_frame_id": 0,
             "observability": None,
+            "environment": {
+                "name": "landmark_arena" if landmark is not None else "flat_ground",
+                "coordinate_system": coordinate_system,
+                "sensor_pose": None,
+                "landmark": None,
+                "geometry": None,
+            },
         }
         self._sim = None
         self._fly = None
         self._camera = None
         self._render_camera = None
+        self._arena_camera = None
         self._renderer = None
         self._controller = None
         self._preprogrammed = None
@@ -145,6 +169,11 @@ class FlyRuntime:
     def get_frame_snapshot(self) -> tuple[bytes | None, int]:
         with self._lock:
             return self._frame_jpeg, self._state["frame_id"]
+
+    def get_arena_frame_snapshot(self) -> tuple[bytes | None, int]:
+        """Return the fixed arena overview when this runtime has a landmark."""
+        with self._lock:
+            return self._arena_frame_jpeg, self._state["arena_frame_id"]
 
     def command(self, payload: dict[str, Any], timeout: float = 4.5) -> dict[str, Any]:
         with self._lock:
@@ -201,6 +230,7 @@ class FlyRuntime:
         from flygym import Simulation
         from flygym.anatomy import BodySegment, ContactBodiesPreset
         from flygym.compose import FlatGroundWorld
+        from flygym.utils.mjcf import GEOM_TYPES, add_material
         from flygym.utils.math import Rotation3D
         from flygym_demo.complex_terrain import (
             PreprogrammedSteps,
@@ -216,6 +246,32 @@ class FlyRuntime:
             fovy=35.0,
         )
         world = FlatGroundWorld()
+        landmark_geom = None
+        if self._landmark_config is not None:
+            add_material(
+                world.mjcf_root,
+                name="flybrain_landmark_amber",
+                rgba=(1.0, 0.72, 0.24, 1.0),
+                emission=0.35,
+                specular=0.35,
+                shininess=0.65,
+            )
+            landmark_geom = world.mjcf_root.worldbody.add_geom(
+                type=GEOM_TYPES["cylinder"],
+                name="flybrain_landmark_cylinder",
+                material="flybrain_landmark_amber",
+                pos=self._landmark_config.center_xyz_mm,
+                size=(
+                    self._landmark_config.radius_mm,
+                    self._landmark_config.height_mm / 2.0,
+                    0.0,
+                ),
+                contype=0,
+                conaffinity=0,
+            )
+            # FlyGym creates explicit fly/ground contact pairs while add_fly runs.
+            # The landmark must therefore be registered before that call.
+            world.ground_geoms.append(landmark_geom)
         world.add_fly(
             fly,
             [0, 0, 0.8],
@@ -241,13 +297,117 @@ class FlyRuntime:
         render_camera.distance = 8.5
         render_camera.azimuth = 90.0
         render_camera.elevation = -28.0
+        arena_camera = None
+        if self._landmark_config is not None:
+            arena_camera = mujoco.MjvCamera()
+            mujoco.mjv_defaultCamera(arena_camera)
+            arena_camera.type = mujoco.mjtCamera.mjCAMERA_FREE
+            arena_camera.lookat[:] = np.asarray(
+                self._landmark_config.center_xyz_mm, dtype=float
+            ) * 0.5
+            arena_camera.lookat[2] = 0.8
+            arena_camera.distance = 22.0
+            arena_camera.azimuth = 135.0
+            arena_camera.elevation = -38.0
         controller.step(np.array([1.0, 1.0]), *reader.read())
         controller.reset(seed=SEED)
         thorax_idx = fly.get_bodysegs_order().index(BodySegment("c_thorax"))
 
+        landmark_geometry = None
+        if landmark_geom is not None and self._landmark_config is not None:
+            landmark_geom_id = int(
+                mujoco.mj_name2id(
+                    sim.mj_model,
+                    mujoco.mjtObj.mjOBJ_GEOM,
+                    landmark_geom.name,
+                )
+            )
+            if landmark_geom_id < 0:
+                raise RuntimeError("The configured landmark was absent after compilation.")
+            pair_names: list[str] = []
+            for pair_id in range(sim.mj_model.npair):
+                geom1 = int(sim.mj_model.pair_geom1[pair_id])
+                geom2 = int(sim.mj_model.pair_geom2[pair_id])
+                if landmark_geom_id not in (geom1, geom2):
+                    continue
+                name = mujoco.mj_id2name(
+                    sim.mj_model, mujoco.mjtObj.mjOBJ_PAIR, pair_id
+                )
+                pair_names.append(name or f"pair_{pair_id}")
+            compiled_position = sim.mj_model.geom_pos[landmark_geom_id].copy()
+            compiled_size = sim.mj_model.geom_size[landmark_geom_id].copy()
+            compiled_rgba = sim.mj_model.geom_rgba[landmark_geom_id].copy()
+            material_id = int(sim.mj_model.geom_matid[landmark_geom_id])
+            material_name = (
+                mujoco.mj_id2name(
+                    sim.mj_model, mujoco.mjtObj.mjOBJ_MATERIAL, material_id
+                )
+                if material_id >= 0
+                else None
+            )
+            material_emission = (
+                float(sim.mj_model.mat_emission[material_id])
+                if material_id >= 0
+                else 0.0
+            )
+            material_rgba = (
+                sim.mj_model.mat_rgba[material_id].copy()
+                if material_id >= 0
+                else compiled_rgba
+            )
+            position_matches = bool(
+                np.allclose(
+                    compiled_position,
+                    self._landmark_config.center_xyz_mm,
+                    rtol=0.0,
+                    atol=1e-12,
+                )
+            )
+            size_matches = bool(
+                np.allclose(
+                    compiled_size[:2],
+                    [
+                        self._landmark_config.radius_mm,
+                        self._landmark_config.height_mm / 2.0,
+                    ],
+                    rtol=0.0,
+                    atol=1e-12,
+                )
+            )
+            type_matches = bool(
+                int(sim.mj_model.geom_type[landmark_geom_id])
+                == int(mujoco.mjtGeom.mjGEOM_CYLINDER)
+            )
+            landmark_geometry = {
+                "source": "compiled_mujoco_model",
+                "geom_id": landmark_geom_id,
+                "geom_name": landmark_geom.name,
+                "geom_type": "cylinder",
+                "center_xyz_mm": [float(value) for value in compiled_position],
+                "radius_mm": float(compiled_size[0]),
+                "half_height_mm": float(compiled_size[1]),
+                "height_mm": float(compiled_size[1] * 2.0),
+                "rgba": [float(value) for value in material_rgba],
+                "geom_rgba": [float(value) for value in compiled_rgba],
+                "material": {
+                    "name": material_name,
+                    "emission": material_emission,
+                },
+                "explicit_fly_contact_pair_count": len(pair_names),
+                "native_contact_capable": bool(pair_names),
+                "verified_matches_config": bool(
+                    position_matches and size_matches and type_matches and pair_names
+                ),
+            }
+            if not landmark_geometry["verified_matches_config"]:
+                raise RuntimeError(
+                    "Compiled landmark geometry or explicit contact pairs did not match its config."
+                )
+
         self._fly = fly
         self._camera = camera
         self._render_camera = render_camera
+        self._arena_camera = arena_camera
         self._camera_id = mujoco.mj_name2id(
             sim.mj_model, mujoco.mjtObj.mjOBJ_CAMERA, camera.name
         )
@@ -256,6 +416,7 @@ class FlyRuntime:
         self._controller = controller
         self._reader = reader
         self._observer = SimulatorStateObserver(sim, fly, reader, controller)
+        self._landmark_geometry = landmark_geometry
         self._preprogrammed = preprogrammed
         self._thorax_idx = thorax_idx
         self._signals = {
@@ -415,6 +576,7 @@ class FlyRuntime:
         force_observation: bool = False,
     ) -> None:
         position = self._position()
+        heading = self._heading()
         sim_time = max(0.0, float(self._sim.mj_data.time) - self._trial_time_origin)
         distance = float(self._np.linalg.norm(position[:2] - self._trial_position_origin[:2]))
         active_wall_s = self._current_active_wall()
@@ -422,6 +584,20 @@ class FlyRuntime:
         observability = self._observer.sample(
             sim_time, force=force_observation
         )
+        rotation = self._sim.mj_data.xmat[self._reader.thorax_id].reshape(3, 3)
+        sensor_pose = {
+            "origin_xyz_mm": [float(value) for value in position],
+            "rotation_world_from_sensor": [
+                [float(value) for value in row] for row in rotation
+            ],
+            "mount": "thorax_center_proxy",
+            "calibrated_eye_pose": False,
+        }
+        landmark_observation = None
+        if self._landmark_sensor is not None:
+            landmark_observation = self._landmark_sensor.sense(
+                [float(value) for value in position], heading
+            ).to_record()
         with self._lock:
             if paused is not None:
                 self._state["paused"] = paused
@@ -436,9 +612,14 @@ class FlyRuntime:
                 wall_time_s=active_wall_s,
                 real_time_factor=rtf,
                 fly_position_mm=[float(x) for x in position],
-                heading_rad=self._heading(),
+                heading_rad=heading,
                 distance_mm=distance,
                 observability=observability,
+            )
+            self._state["environment"].update(
+                sensor_pose=sensor_pose,
+                landmark=landmark_observation,
+                geometry=copy.deepcopy(self._landmark_geometry),
             )
 
     def _publish_frame(self, *, force: bool) -> None:
@@ -456,10 +637,22 @@ class FlyRuntime:
         frame = self._renderer.render()
         out = BytesIO()
         Image.fromarray(frame).save(out, format="JPEG", quality=86)
+        arena_bytes = None
+        if self._arena_camera is not None:
+            self._renderer.update_scene(self._sim.mj_data, self._arena_camera)
+            arena_frame = self._renderer.render()
+            arena_out = BytesIO()
+            Image.fromarray(arena_frame).save(
+                arena_out, format="JPEG", quality=88
+            )
+            arena_bytes = arena_out.getvalue()
         self._last_frame_wall = now
         with self._lock:
             self._frame_jpeg = out.getvalue()
             self._state["frame_id"] += 1
+            if arena_bytes is not None:
+                self._arena_frame_jpeg = arena_bytes
+                self._state["arena_frame_id"] += 1
 
     def _drain_commands(self) -> None:
         while True:

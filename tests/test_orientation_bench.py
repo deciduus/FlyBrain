@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from scripts.run_orientation_bench import (
+    _input_hashes,
     calculate_metrics,
     extract_feedback_heading,
     run_bench,
@@ -71,6 +72,18 @@ def smoke_plan() -> dict:
 
 
 class OrientationBenchTests(unittest.TestCase):
+    def test_replay_hash_comparison_includes_every_sensory_substep(self):
+        records = [{"applied_input_steps": [
+            {"retina_luminance_sha256": letter * 64} for letter in "abcd"
+        ]}]
+        hashes = _input_hashes(records)
+        self.assertEqual(hashes, [letter * 64 for letter in "abcd"])
+        records[0]["applied_input_steps"][1]["retina_luminance_sha256"] = "e" * 64
+        self.assertNotEqual(_input_hashes(records), hashes)
+        records[0]["applied_input_steps"].pop()
+        with self.assertRaises(ValueError):
+            _input_hashes(records)
+
     def test_fixture_grid_and_declared_conditions(self):
         smoke = validate_plan(smoke_plan())
         self.assertEqual(smoke["total_observations"], 50)

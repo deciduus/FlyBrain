@@ -27,6 +27,7 @@
           <button id="reset-button" class="button-quiet" type="button">Reset</button>
         </div>
         <label class="stimulus-control" for="stimulus-level"><span>Light level <b id="stimulus-value">—</b></span><input id="stimulus-level" type="range" min="0" max="1" step="0.01" value="0" disabled /></label>
+        <label id="angle-control" class="stimulus-control angle-control" for="beacon-angle" hidden><span>Direction <b id="beacon-angle-value">—</b></span><input id="beacon-angle" type="range" min="-180" max="180" step="1" value="0" disabled /></label>
         <div id="preset-buttons" class="preset-buttons" role="group" aria-label="Stimulus presets"></div>
         <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
       </section>
@@ -42,7 +43,7 @@
         </article>
 
         <article class="scene-card body-card" aria-labelledby="body-heading">
-          <header class="card-heading"><div><p class="eyebrow">Optional physical response</p><h2 id="body-heading">Fly body</h2></div><button id="body-connect-button" class="body-connect" type="button" disabled>Connect body</button></header>
+          <header class="card-heading"><div><p class="eyebrow">Optional physical response</p><h2 id="body-heading">Fly body</h2></div><div class="body-card-actions"><button id="body-view-button" class="body-view-switch" type="button" hidden>Arena view</button><button id="body-connect-button" class="body-connect" type="button" disabled>Connect body</button></div></header>
           <p id="body-status" class="caption">Checking body connection</p>
           <div id="body-stage" class="body-stage is-empty" aria-busy="true">
             <img id="body-frame" alt="Latest FlyGym body frame connected to this brain experiment" hidden />

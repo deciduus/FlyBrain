@@ -5,11 +5,13 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from flybrain.runtime import FlyRuntime
 from flybrain.bench_view import BenchOverview
+from flybrain.landmark import LandmarkConfig
 
 
 HOST = "127.0.0.1"
@@ -24,6 +26,19 @@ STATIC_FILES = {
     "/bench-report.css": ("bench-report.css", "text/css; charset=utf-8"),
 }
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+
+
+def landmark_from_environment(value: str | None = None) -> LandmarkConfig | None:
+    """Resolve the one supported constructor-time arena selection."""
+    raw = os.environ.get("FLYBRAIN_ARENA", "") if value is None else value
+    if not isinstance(raw, str):
+        raise ValueError("FLYBRAIN_ARENA must be text when provided.")
+    selected = raw.strip().lower()
+    if not selected:
+        return None
+    if selected != "landmark":
+        raise ValueError("FLYBRAIN_ARENA must be empty or 'landmark'.")
+    return LandmarkConfig(id="beacon")
 
 
 class FlyBrainServer(ThreadingHTTPServer):
@@ -49,6 +64,18 @@ class Handler(BaseHTTPRequestHandler):
             frame, frame_id = self.server.runtime.get_frame_snapshot()
             if frame is None:
                 self._json(503, {"error": "A simulation frame is not ready yet."})
+            else:
+                self._bytes(
+                    200,
+                    frame,
+                    "image/jpeg",
+                    cache=False,
+                    extra_headers={"X-Frame-Id": str(frame_id)},
+                )
+        elif path == "/api/arena-frame.jpg":
+            frame, frame_id = self.server.runtime.get_arena_frame_snapshot()
+            if frame is None:
+                self._json(404, {"error": "This runtime has no arena overview frame."})
             else:
                 self._bytes(
                     200,
@@ -205,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    runtime = FlyRuntime()
+    runtime = FlyRuntime(landmark=landmark_from_environment())
     runtime.start()
     server = FlyBrainServer((HOST, PORT), Handler, runtime)
     print(f"FlyBrain is available at http://{HOST}:{PORT}")

@@ -64,6 +64,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/body-frame.jpg":
                 body, content_type = self.server.runtime.get_body_frame()
                 self._bytes(200, body, content_type)
+            elif path == "/api/body-arena-frame.jpg":
+                body, content_type = self.server.runtime.get_body_frame(arena=True)
+                self._bytes(200, body, content_type)
             elif path.startswith("/runs/") and path.endswith("/report"):
                 run_id = path[len("/runs/"):-len("/report")]
                 self._json(200, self.server.runtime.report(run_id))

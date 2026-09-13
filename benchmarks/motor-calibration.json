@@ -1,0 +1,29 @@
+{
+  "schema": "flybrain.motor_calibration.plan.v1",
+  "plan_id": "motor-direction-calibration-v1",
+  "physics_timestep_s": 0.0001,
+  "controller_seed": 0,
+  "trial_duration_s": 3.0,
+  "sample_interval_s": 0.02,
+  "transient_window_s": [0.0, 0.75],
+  "settled_window_s": [2.0, 3.0],
+  "direction_threshold_rad_s": 0.02,
+  "repeat_trajectory_tolerance": 1e-12,
+  "cases": [
+    {"id": "zero", "drive": [0.0, 0.0], "repeats": 2},
+    {"id": "straight", "drive": [1.0, 1.0], "repeats": 2},
+    {"id": "left_side_stronger", "drive": [1.0, 0.5], "repeats": 2},
+    {"id": "right_side_stronger", "drive": [0.5, 1.0], "repeats": 2}
+  ],
+  "research": {
+    "question": "What physical yaw sign and motion follow fixed left-side/right-side CPG amplitude pairs in the current FlyGym body?",
+    "purpose": "Diagnose the motor-coordinate boundary used by the negative orientation reference without changing controller gains or using target-dependent commands.",
+    "drive_semantics": "drive[0] sets amplitude for lf/lm/lh; drive[1] sets amplitude for rf/rm/rh.",
+    "yaw_semantics": "Positive yaw is counterclockwise about world +Z from the initial +X heading, toward world +Y.",
+    "limitations": [
+      "This calibrates the current procedural gait and body, not a natural descending-neuron-to-muscle mapping.",
+      "The fixed pairs are open loop and receive no target bearing or desired action.",
+      "One controller seed and one body/world configuration do not establish robustness across morphologies or terrains."
+    ]
+  }
+}

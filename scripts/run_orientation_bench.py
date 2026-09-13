@@ -88,6 +88,8 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     parameters = plan.get("parameters")
     if not isinstance(parameters, dict):
         raise ValueError("orientation plan parameters must be an object")
+    if parameters.get("stimulus_type", "beacon") not in {"beacon", "world_beacon"}:
+        raise ValueError("orientation stimulus_type must be beacon or world_beacon")
     dt = parameters.get("observation_dt_s", OBSERVATION_DT_S)
     if isinstance(dt, bool) or not isinstance(dt, (int, float)) or not math.isfinite(float(dt)) or float(dt) <= 0:
         raise ValueError("observation_dt_s must be a positive finite number")
@@ -202,8 +204,8 @@ def extract_height_mm(sample: dict[str, Any]) -> float | None:
     return None
 
 
-def stimulus_for_target(angle_rad: float) -> dict[str, Any]:
-    return {"type": "beacon", "parameters": {"beacon_angle_rad": angle_rad}}
+def stimulus_for_target(angle_rad: float, kind: str = "beacon") -> dict[str, Any]:
+    return {"type": kind, "parameters": {"beacon_angle_rad": angle_rad}}
 
 
 def _schedule_segments(parameters: dict[str, Any]) -> list[dict[str, Any]]:
@@ -353,6 +355,16 @@ def _source_hashes(value: Any) -> dict[str, Any]:
 def _input_hashes(samples: list[dict[str, Any]]) -> list[str]:
     hashes: list[str] = []
     for sample in samples:
+        if "applied_input_steps" in sample:
+            steps = sample["applied_input_steps"]
+            if not isinstance(steps, list) or len(steps) != 4:
+                raise ValueError("Each observation must retain all four sensory input steps")
+            for step in steps:
+                digest = step.get("retina_luminance_sha256") if isinstance(step, dict) else None
+                if not isinstance(digest, str) or len(digest) != 64:
+                    raise ValueError("A sensory input step is missing its exact array hash")
+                hashes.append(digest)
+            continue
         found: str | None = None
         stack: list[Any] = [sample]
         while stack:
@@ -427,7 +439,8 @@ def run_condition(
     step_samples: list[dict[str, Any]] = []
     for schedule in parameters["cue_schedules"]:
         for cue in schedule["segments"]:
-            _record_action(api, {"action": "stimulus", "stimulus": stimulus_for_target(float(cue["target_angle_rad"]))}, actions)
+            _record_action(api, {"action": "stimulus", "stimulus": stimulus_for_target(
+                float(cue["target_angle_rad"]), parameters.get("stimulus_type", "beacon"))}, actions)
             phase_observations = round(float(cue["duration_s"]) / float(parameters["observation_dt_s"]))
             remaining = phase_observations
             while remaining:

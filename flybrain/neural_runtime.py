@@ -42,7 +42,7 @@ MAX_HISTORY = 300
 MAX_RECORD_SAMPLES = 1_000_000
 STARTED_COMMAND_GRACE_S = 2.0
 BODY_URL = "http://127.0.0.1:8765"
-STIMULUS_TYPES = {"background", "left", "right", "moving_pattern", "beacon"}
+STIMULUS_TYPES = {"background", "left", "right", "moving_pattern", "beacon", "world_beacon", "landmark"}
 DEFAULT_STIMULUS = {
     "type": "background",
     "parameters": {
@@ -305,8 +305,19 @@ class BodyBridge:
     def reset_body(self) -> dict[str, Any]:
         return self._post({"action": "reset"})
 
-    def frame(self) -> tuple[bytes, str]:
-        request = Request(self.base_url + "/api/frame.jpg", headers={"User-Agent": "FlyBrain-neural-bridge/1"})
+    def observe(self) -> dict[str, Any]:
+        try:
+            with urlopen(self.base_url + "/api/state", timeout=self.timeout_s) as response:
+                value = json.loads(response.read(2 * 1024 * 1024))
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"body observation unavailable: {error}") from error
+        if not isinstance(value, dict) or value.get("status") != "ready":
+            raise RuntimeError("body observation is not ready")
+        return value
+
+    def frame(self, *, arena: bool = False) -> tuple[bytes, str]:
+        route = "/api/arena-frame.jpg" if arena else "/api/frame.jpg"
+        request = Request(self.base_url + route, headers={"User-Agent": "FlyBrain-neural-bridge/1"})
         try:
             with urlopen(request, timeout=self.timeout_s) as response:
                 content_type = response.headers.get("Content-Type", "image/jpeg")
@@ -374,6 +385,7 @@ class NeuralRuntime:
         self._anatomy = None
         self._anatomy_activity: dict[str, Any] | None = None
         self._anatomy_error = "Anatomy has not been initialized"
+        self._sensory_geometry = None
         self._state: dict[str, Any] = {
             "status": "initializing",
             "paused": True,
@@ -456,14 +468,19 @@ class NeuralRuntime:
                 "body_adapter": "forward/20; [forward*(1+turn/6), forward*(1-turn/6)] clipped to 0..1.4",
                 "learning_active": False,
             },
+            "sensory_frames": {
+                "beacon": "Preserved legacy overlapping-UV beacon: u=0.5+relative/(2pi)",
+                "world_beacon": "Declared world +Y left, image u right: u=0.5-relative/(2pi); uncalibrated retinal angles",
+                "landmark": "Finite physical cylinder intersections with inferred UV rays at measured thorax pose; uncalibrated eye mount/optics",
+            },
         }
 
-    def get_body_frame(self) -> tuple[bytes, str]:
+    def get_body_frame(self, *, arena: bool = False) -> tuple[bytes, str]:
         with self._lock:
             requested = bool(self._state["body"]["requested"])
         if not requested:
             raise RuntimeError("body connection is off")
-        return self._body_bridge.frame()
+        return self._body_bridge.frame(arena=True) if arena else self._body_bridge.frame()
 
     def command(self, payload: Any, timeout: float = 3.0) -> dict[str, Any]:
         parsed = validate_action(payload)
@@ -511,6 +528,8 @@ class NeuralRuntime:
             "sim_time_s": state.get("sim_time_s"),
             "step_wall_seconds": self._last_body_wall_seconds,
             "error": error,
+            "environment": copy.deepcopy(state.get("environment")) if requested else None,
+            "arena_frame_url": "/api/body-arena-frame.jpg" if requested and (state.get("environment") or {}).get("name") == "landmark_arena" else None,
         }
 
     def _native_factory(self) -> Any:
@@ -541,6 +560,8 @@ class NeuralRuntime:
             "kernel_binary_sha256": setup["build"]["binary_sha256"],
             "kernel_source_sha256": setup["build"]["kernel_source_sha256"],
             "runtime_source_sha256": file_sha256(Path(__file__)),
+            "landmark_vision_source_sha256": file_sha256(PROJECT_ROOT / "flybrain" / "landmark_vision.py"),
+            "landmark_geometry_source_sha256": file_sha256(PROJECT_ROOT / "flybrain" / "landmark.py"),
         }
         self._process = psutil.Process()
         self._readouts = copy.deepcopy(model["readouts"])
@@ -603,6 +624,7 @@ class NeuralRuntime:
         self._preview_counts = np.bincount(self._preview_bins, minlength=512)
 
     def _make_luminance(self, sim_time_s: float) -> np.ndarray:
+        self._sensory_geometry = None
         stimulus = self._stimulus
         parameters = stimulus["parameters"]
         kind = stimulus["type"]
@@ -616,10 +638,13 @@ class NeuralRuntime:
                                    - parameters["temporal_hz"] * sim_time_s)
             luminance = np.clip(parameters["background"] + parameters["contrast"] * (0.5 + 0.5 * np.sin(phase)),
                                 0.0, 1.0).astype(np.float32)
-        elif kind == "beacon":
+        elif kind in {"beacon", "world_beacon"}:
             heading = self._feedback_heading()
             relative = (parameters["beacon_angle_rad"] - heading + math.pi) % (2 * math.pi) - math.pi
-            center_x = (0.5 + relative / (2 * math.pi)) % 1.0
+            # Preserve the original experiment as 'beacon'. The new frame uses
+            # world-left positive azimuth and image-right positive horizontal u.
+            sign = 1.0 if kind == "beacon" else -1.0
+            center_x = (0.5 + sign * relative / (2 * math.pi)) % 1.0
             dx = np.abs(self._brain.uv[:, 0] - center_x)
             dx = np.minimum(dx, 1.0 - dx)
             dy = self._brain.uv[:, 1] - 0.5
@@ -627,7 +652,30 @@ class NeuralRuntime:
             field = np.exp(-(dx * dx + dy * dy) / (2 * width * width))
             luminance = np.clip(parameters["background"] + (parameters["intensity"] - parameters["background"]) * field,
                                 0.0, 1.0).astype(np.float32)
+        elif kind == "landmark":
+            self._check_landmark_available(validate_geometry=False)
+            from flybrain.landmark_vision import sample_landmark
+            environment = copy.deepcopy(self._body_state["environment"])
+            luminance, detail = sample_landmark(self._brain.uv, environment, parameters["background"])
+            # The selected light level is a documented sensory attenuation. Its
+            # default 1 leaves the physical object's assigned radiance intact.
+            luminance = (parameters["background"] + parameters["intensity"] *
+                         (luminance - parameters["background"])).astype(np.float32)
+            self._sensory_geometry = {"environment": environment, "rays": detail,
+                                      "sensory_attenuation": parameters["intensity"]}
         return luminance
+
+    def _check_landmark_available(self, *, validate_geometry: bool = True) -> None:
+        if not self._state["body"]["requested"]:
+            raise ValueError("Connect the physical body before selecting arena light")
+        if self._experiment["enabled"] and self._experiment["feedback_mode"] != "live":
+            raise ValueError("Arena light requires live full-body pose; heading-only replay/fixed feedback is not a pose replay")
+        environment = (self._body_state or {}).get("environment")
+        if not isinstance(environment, dict) or environment.get("name") != "landmark_arena":
+            raise ValueError("The physical landmark arena is not available")
+        if validate_geometry:
+            from flybrain.landmark_vision import sample_landmark
+            sample_landmark(self._brain.uv, environment)
 
     def _feedback_heading(self) -> float:
         mode = self._experiment["feedback_mode"] if self._experiment["enabled"] else "live"
@@ -648,6 +696,8 @@ class NeuralRuntime:
             raise ValueError("configure the experiment before starting its recording")
         if not self._is_paused() or self._state["sim_time_s"] != 0.0:
             raise ValueError("experiment configuration requires a paused, freshly reset model")
+        if self._stimulus["type"] == "landmark" and config["feedback_mode"] != "live":
+            raise ValueError("Arena light requires full-pose feedback, not a heading-only replay")
         self._replay_headings = list(config["replay_headings"])
         self._experiment = {**DEFAULT_EXPERIMENT, "enabled": True, "id": str(uuid.uuid4()),
                             "feedback_mode": config["feedback_mode"], "motor_mode": config["motor_mode"],
@@ -707,6 +757,7 @@ class NeuralRuntime:
         values = np.divide(sums, self._preview_counts, out=np.zeros(512), where=self._preview_counts > 0)
         return {"sample_id": self._sample_id, "width": 32, "height": 16,
                 "values": np.round(values, 4).tolist(),
+                "geometry": copy.deepcopy(self._sensory_geometry),
                 "source": "retinal_luminance_binned_from_inferred_uv"}
 
     @staticmethod
@@ -794,17 +845,22 @@ class NeuralRuntime:
             elif action == "reset":
                 self._reset()
             elif action == "stimulus":
+                if payload["stimulus"]["type"] == "landmark":
+                    self._check_landmark_available()
                 self._stimulus = payload["stimulus"]
                 self._pulse_restore = None
                 self._pulse_until_ms = None
                 self._publish_stimulus_preview()
             elif action == "pulse":
+                if payload["stimulus"]["type"] == "landmark":
+                    self._check_landmark_available()
                 self._pulse_restore = copy.deepcopy(self._stimulus)
                 self._stimulus = payload["stimulus"]
                 self._pulse_until_ms = float(self._brain.sim_ms) + payload["duration_ms"]
                 self._publish_stimulus_preview()
             elif action == "body_connect":
                 if payload["enabled"]:
+                    self._body_state = self._body_bridge.observe()
                     with self._lock:
                         self._state["body"] = self._body_payload(requested=True, status="waiting")
                 else:
@@ -815,6 +871,11 @@ class NeuralRuntime:
                         self._state["body"] = self._body_payload(
                             requested=False, status=status, error=error
                         )
+                    if self._stimulus["type"] == "landmark" or (self._pulse_restore or {}).get("type") == "landmark":
+                        self._stimulus = copy.deepcopy(DEFAULT_STIMULUS)
+                        self._pulse_restore = None
+                        self._pulse_until_ms = None
+                        self._publish_stimulus_preview()
             elif action == "recording":
                 self._start_recording() if payload["enabled"] else self._finish_recording("manual_stop")
             elif action == "experiment_config":
@@ -913,6 +974,8 @@ class NeuralRuntime:
                 (float(self._brain.sim_ms) - self._trial_sim_origin_ms) / 1000.0,
             )
             step_record["feedback"] = copy.deepcopy(feedback)
+            if self._sensory_geometry is not None:
+                step_record["sensory_geometry"] = copy.deepcopy(self._sensory_geometry)
             if self._pulse_until_ms is not None and float(self._brain.sim_ms) >= self._pulse_until_ms:
                 self._stimulus = self._pulse_restore or copy.deepcopy(DEFAULT_STIMULUS)
                 self._pulse_restore = None
@@ -964,6 +1027,7 @@ class NeuralRuntime:
                      "position_mm": body["position_mm"], "sequence": body["sequence"],
                      "sim_time_s": body["sim_time_s"], "step_wall_seconds": body["step_wall_seconds"],
                      "tilt_rad": self._body_tilt(),
+                     "environment": copy.deepcopy(body.get("environment")),
                      "height_mm": (self._body_state or {}).get("observability", {}).get("body_height_mm")},
             "timing": {"kernel_wall_seconds": kernel_wall,
                        "observation_wall_seconds": interval_wall},

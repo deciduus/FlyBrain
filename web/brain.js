@@ -9,18 +9,18 @@
   const STALE_MS = 3000;
   const PRESETS = [
     ['background', 'Background'], ['left', 'Left light'], ['right', 'Right light'],
-    ['moving_pattern', 'Moving pattern'], ['beacon', 'Beacon'],
+    ['moving_pattern', 'Moving pattern'], ['world_beacon', 'Direction light'], ['landmark', 'Arena light'],
   ];
   const apiBase = new URLSearchParams(window.location.search).get('api') || window.location.origin;
   const els = {
     connection: document.querySelector('#connection'), connectionText: document.querySelector('#connection-text'),
     play: document.querySelector('#play-button'), pause: document.querySelector('#pause-button'), reset: document.querySelector('#reset-button'),
-    slider: document.querySelector('#stimulus-level'), sliderValue: document.querySelector('#stimulus-value'), presets: document.querySelector('#preset-buttons'), action: document.querySelector('#action-message'),
+    slider: document.querySelector('#stimulus-level'), sliderValue: document.querySelector('#stimulus-value'), angleControl: document.querySelector('#angle-control'), angleSlider: document.querySelector('#beacon-angle'), angleValue: document.querySelector('#beacon-angle-value'), presets: document.querySelector('#preset-buttons'), action: document.querySelector('#action-message'),
     stimulusStage: document.querySelector('#stimulus-stage'), stimulusCanvas: document.querySelector('#stimulus-preview'), stimulusEmpty: document.querySelector('#stimulus-empty'), stimulusStatus: document.querySelector('#stimulus-status'), stimulusCaption: document.querySelector('#stimulus-caption'),
     bodyStage: document.querySelector('#body-stage'), bodyFrame: document.querySelector('#body-frame'), bodyEmpty: document.querySelector('#body-empty'), bodyStatus: document.querySelector('#body-status'), bodyCaption: document.querySelector('#body-caption'),
     active: document.querySelector('#active-count'), spikes: document.querySelector('#spike-count'), simTime: document.querySelector('#sim-time'), neuronCount: document.querySelector('#neuron-count'), readout: document.querySelector('#readout-text'), readoutBars: document.querySelector('#readout-bars'),
     activityStatus: document.querySelector('#activity-status'), trace: document.querySelector('#activity-trace'), tracePath: document.querySelector('#activity-trace-path'), traceEmpty: document.querySelector('#activity-empty'), traceStart: document.querySelector('#trace-start'), traceRange: document.querySelector('#trace-range'), traceEnd: document.querySelector('#trace-end'),
-    couplingMode: document.querySelector('#coupling-mode'), couplingText: document.querySelector('#coupling-text'), bodyConnect: document.querySelector('#body-connect-button'), about: document.querySelector('#about-provenance'),
+    couplingMode: document.querySelector('#coupling-mode'), couplingText: document.querySelector('#coupling-text'), bodyConnect: document.querySelector('#body-connect-button'), bodyView: document.querySelector('#body-view-button'), about: document.querySelector('#about-provenance'),
   };
   let state = null;
   let statePending = false;
@@ -32,6 +32,8 @@
   let actionEpoch = 0;
   let activeFrameUrl = null;
   let bodyEpoch = 0;
+  let bodyView = 'close';
+  let bodyViewPreference = null;
   let history = [];
 
   function endpoint(path) { return new URL(path, apiBase).toString(); }
@@ -39,6 +41,14 @@
   function number(value, suffix, digits = 0) { return Number.isFinite(value) ? value.toFixed(digits) + suffix : '—'; }
   function ready(value) { return value && value.status === 'ready'; }
   function escapeText(value) { return typeof value === 'string' && value ? value : '—'; }
+  function landmarkSample(value) {
+    const sample = value && value.body && value.body.environment && value.body.environment.landmark;
+    return sample && typeof sample === 'object' ? sample : null;
+  }
+  function arenaAvailable(value) {
+    const body = value && value.body;
+    return Boolean(body && body.environment && body.environment.name === 'landmark_arena' && typeof body.arena_frame_url === 'string' && body.arena_frame_url);
+  }
 
   async function fetchWithTimeout(url, options, timeout = TIMEOUT_MS) {
     const controller = new AbortController();
@@ -66,16 +76,22 @@
     els.pause.textContent = bench ? 'Stop experiment' : 'Pause';
     els.reset.disabled = !available;
     els.slider.disabled = !available || bench;
-    Array.from(els.presets.querySelectorAll('button')).forEach((button) => { button.disabled = !available || bench; });
+    const hasLandmark = Boolean(landmarkSample(value));
+    Array.from(els.presets.querySelectorAll('button')).forEach((button) => {
+      button.disabled = !available || bench || (button.dataset.preset === 'landmark' && !(value && value.body && value.body.requested && hasLandmark));
+    });
     const body = value && value.body;
     els.bodyConnect.disabled = !available || !body || bench;
+    els.angleSlider.disabled = !available || bench || !value || (value.stimulus && value.stimulus.type !== 'world_beacon');
+    els.bodyView.disabled = !available || bench || !arenaAvailable(value);
   }
 
   function renderPresets(current) {
     if (els.presets.children.length) {
       Array.from(els.presets.children).forEach((button) => {
         button.setAttribute('aria-pressed', String(current === button.dataset.preset));
-        button.disabled = !ready(state) || actionPending;
+        const landmarkReady = Boolean(state && state.body && state.body.requested && landmarkSample(state));
+        button.disabled = !ready(state) || actionPending || (button.dataset.preset === 'landmark' && !landmarkReady);
       });
       return;
     }
@@ -83,7 +99,8 @@
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = label; button.dataset.preset = type;
       button.setAttribute('aria-pressed', String(current === type));
-      button.disabled = !ready(state) || actionPending;
+      const landmarkReady = Boolean(state && state.body && state.body.requested && landmarkSample(state));
+      button.disabled = !ready(state) || actionPending || (type === 'landmark' && !landmarkReady);
       els.presets.append(button);
     });
   }
@@ -153,7 +170,13 @@
 
   function renderBody(value) {
     const body = value && value.body;
-    if (!body) { setText(els.bodyStatus, 'Body status unavailable'); setText(els.couplingMode, 'No body report'); setText(els.couplingText, 'The brain service has not reported a physical bridge.'); hideBodyFrame('Neural mode only.'); return; }
+    if (!body) { els.bodyView.toggleAttribute('hidden', true); setText(els.bodyStatus, 'Body status unavailable'); setText(els.couplingMode, 'No body report'); setText(els.couplingText, 'The brain service has not reported a physical bridge.'); hideBodyFrame('Neural mode only.'); return; }
+    const hasArena = arenaAvailable(value);
+    if (!hasArena) bodyView = 'close';
+    else if (bodyViewPreference === null) bodyView = 'arena';
+    else bodyView = bodyViewPreference;
+    els.bodyView.toggleAttribute('hidden', !hasArena);
+    els.bodyView.textContent = bodyView === 'arena' ? 'Close view' : 'Arena view';
     const connected = body.connected === true && body.status === 'connected';
     const pausedPreview = value.paused && body.requested && body.status === 'waiting' && Number.isFinite(body.heading_rad);
     const status = escapeText(body.status);
@@ -166,8 +189,16 @@
     els.bodyConnect.textContent = body.requested ? 'Disconnect body' : 'Connect body'; els.bodyConnect.classList.toggle('is-connected', body.requested === true);
     if (!connected && !pausedPreview) { hideBodyFrame(body.error || (body.requested ? 'Press Play to begin the connection.' : 'Neural mode only.')); return; }
     const heading = Number.isFinite(body.heading_rad) ? ` heading ${(body.heading_rad * 180 / Math.PI).toFixed(1)}°` : '';
-    setText(els.bodyCaption, `${pausedPreview ? 'Paused body view' : 'Acknowledged body step ' + (Number.isSafeInteger(body.sequence) ? body.sequence : '—')}${heading}`);
-    scheduleFrame(body.frame_url || '/api/body-frame.jpg');
+    const landmark = landmarkSample(value);
+    const relative = landmark && Number.isFinite(landmark.relative_azimuth_rad) ? landmark.relative_azimuth_rad * 180 / Math.PI : null;
+    const relativeText = Number.isFinite(relative) ? `${relative.toFixed(1)}° left` : 'relative bearing unavailable';
+    const landmarkText = landmark ? `range ${number(landmark.horizontal_distance_mm, ' mm', 1)} · ${relativeText}` : '';
+    const sampleText = value.paused ? 'Held sample' : `Live sample · step ${Number.isSafeInteger(body.sequence) ? body.sequence : '—'}`;
+    const viewText = bodyView === 'arena' ? 'Arena view' : 'Close view';
+    setText(els.bodyCaption, `${viewText} · ${sampleText}${heading}${landmarkText ? ` · ${landmarkText}` : ''}${landmark ? ' · Light from landmark geometry · optics approximate · learning off' : ''}`);
+    const framePath = bodyView === 'arena' && hasArena ? body.arena_frame_url : (body.frame_url || '/api/body-frame.jpg');
+    els.bodyFrame.alt = bodyView === 'arena' ? 'Latest landmark arena frame connected to this brain experiment' : 'Latest FlyGym body frame connected to this brain experiment';
+    scheduleFrame(framePath);
   }
 
   function renderState(value) {
@@ -175,6 +206,7 @@
     if (!ready(value)) {
       const message = value && value.status === 'error' ? (value.error || 'Brain service reported an error.') : 'Starting local brain…';
       setConnection(value && value.status === 'error' ? 'error' : 'connecting', message);
+      els.angleControl.toggleAttribute('hidden', true);
       setText(els.activityStatus, message); setText(els.active, '—'); setText(els.spikes, '—'); setText(els.simTime, '—'); renderReadouts(null); drawSensoryPreview(null); renderHistory(null); hideBodyFrame('Body frame unavailable.'); updateControlAvailability(value); return;
     }
     const now = Date.now();
@@ -196,9 +228,17 @@
       if (Number.isFinite(level)) { els.slider.value = String(Math.max(0, Math.min(1, level))); setText(els.sliderValue, level.toFixed(2)); } else setText(els.sliderValue, '—');
     }
     renderPresets(stimulus.type);
+    const worldBeacon = stimulus.type === 'world_beacon';
+    const angleRad = worldBeacon && stimulus.parameters && Number.isFinite(stimulus.parameters.beacon_angle_rad) ? stimulus.parameters.beacon_angle_rad : 0;
+    els.angleControl.toggleAttribute('hidden', !worldBeacon);
+    if (document.activeElement !== els.angleSlider) {
+      els.angleSlider.value = String(Math.max(-180, Math.min(180, angleRad * 180 / Math.PI)));
+      setText(els.angleValue, `${Number(els.angleSlider.value).toFixed(0)}°`);
+    }
     drawSensoryPreview(value.sensory_preview);
     setText(els.stimulusStatus, value.sensory_preview ? `Input sample ${Number.isSafeInteger(value.sensory_preview.sample_id) ? value.sensory_preview.sample_id : '—'}` : 'Preview unavailable');
-    setText(els.stimulusCaption, stimulus.type ? `${stimulus.type.replace(/_/g, ' ')} · applied light, approximate retinal map` : 'No stimulus data yet.');
+    const stimulusLabel = stimulus.type === 'world_beacon' ? 'Direction light' : (stimulus.type === 'landmark' ? 'Arena light' : stimulus.type);
+    setText(els.stimulusCaption, stimulus.type ? `${stimulusLabel.replace(/_/g, ' ')} · applied light, approximate retinal map` : 'No stimulus data yet.');
     setText(els.activityStatus, stale ? 'Latest state is stale; trace is held.' : `${Number.isFinite(value.observation_interval_ms) ? value.observation_interval_ms + ' ms observation interval' : 'Live service samples'}`);
     const provenance = source.commit ? `Pinned source ${source.commit}${Number.isFinite(source.edges) ? ` · ${source.edges.toLocaleString()} connections` : ''}.` : 'Local runtime provenance has not been reported yet.';
     setText(els.about, provenance);
@@ -262,6 +302,10 @@
 
   function currentStimulus(type, level) {
     const parameters = Object.assign({}, state && state.stimulus && state.stimulus.type === type ? state.stimulus.parameters : {}, type === 'background' ? { background: level } : (type === 'moving_pattern' ? { contrast: level } : { intensity: level }));
+    if (type === 'world_beacon') {
+      if (!Number.isFinite(parameters.beacon_angle_rad)) parameters.beacon_angle_rad = 0;
+      if (!Number.isFinite(parameters.beacon_width)) parameters.beacon_width = 0.12;
+    }
     return { type, parameters };
   }
 
@@ -282,16 +326,29 @@
   els.reset.addEventListener('click', () => { hideBodyFrame('Resetting neural trial…'); action({ action: 'reset' }, 'Trial reset to background and paused.'); });
   els.slider.addEventListener('input', () => setText(els.sliderValue, Number(els.slider.value).toFixed(2)));
   els.slider.addEventListener('change', () => action({ action: 'stimulus', stimulus: currentStimulus((state && state.stimulus && state.stimulus.type) || 'background', Number(els.slider.value)) }, 'Stimulus level updated.'));
+  els.angleSlider.addEventListener('input', () => setText(els.angleValue, `${Number(els.angleSlider.value).toFixed(0)}°`));
+  els.angleSlider.addEventListener('change', () => {
+    const stimulus = currentStimulus('world_beacon', Number(els.slider.value));
+    stimulus.parameters.beacon_angle_rad = Number(els.angleSlider.value) * Math.PI / 180;
+    action({ action: 'stimulus', stimulus }, 'Direction light angle updated.');
+  });
   els.presets.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-preset]');
     if (!button) return;
     const type = button.dataset.preset;
-    const level = type === 'background' ? 0 : (state && state.stimulus.type === 'background' ? 1 : Number(els.slider.value));
+    const level = type === 'background' ? 0 : (state && state.stimulus && state.stimulus.type === 'background' ? 1 : Number(els.slider.value));
     action({ action: 'stimulus', stimulus: currentStimulus(type, level) }, `Stimulus set to ${button.textContent}.`);
   });
   els.bodyConnect.addEventListener('click', () => action({ action: 'body_connect', enabled: !(state && state.body && state.body.requested) }, state && state.body && state.body.requested ? 'Body disconnect requested.' : 'Body connection requested.'));
+  els.bodyView.addEventListener('click', () => {
+    if (!arenaAvailable(state)) return;
+    bodyViewPreference = bodyView === 'arena' ? 'close' : 'arena';
+    bodyView = bodyViewPreference;
+    hideBodyFrame('Switching body view…');
+    renderBody(state);
+  });
 
   renderPresets(null); updateControlAvailability(null); pollState();
-  window.setInterval(pollState, STATE_MS); window.setInterval(pollHistory, HISTORY_MS); window.setInterval(() => { if (state && state.body && state.body.connected) scheduleFrame(state.body.frame_url || '/api/body-frame.jpg'); }, FRAME_MS);
+  window.setInterval(pollState, STATE_MS); window.setInterval(pollHistory, HISTORY_MS); window.setInterval(() => { if (state && state.body && state.body.requested) { const path = bodyView === 'arena' && arenaAvailable(state) ? state.body.arena_frame_url : (state.body.frame_url || '/api/body-frame.jpg'); scheduleFrame(path); } }, FRAME_MS);
   window.addEventListener('beforeunload', () => { if (activeFrameUrl) URL.revokeObjectURL(activeFrameUrl); });
 })();

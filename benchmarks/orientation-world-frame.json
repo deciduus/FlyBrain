@@ -1,0 +1,37 @@
+{
+  "schema": "flybrain.bench.plan.v1",
+  "name": "orientation-world-frame-heldout",
+  "experiment": "orientation",
+  "parameters": {
+    "stimulus_type": "world_beacon",
+    "observation_dt_s": 0.02,
+    "chunk_observations": 10,
+    "on_target_tolerance_rad": 0.5235987755982988,
+    "acquisition_sustain_s": 0.2,
+    "cue_schedules": [
+      {"name": "positive_start", "segments": [
+        {"name": "initial", "duration_s": 2.0, "target_angle_rad": 0.39269908169872414},
+        {"name": "changed", "duration_s": 2.0, "target_angle_rad": -1.1780972450961724}
+      ]},
+      {"name": "negative_start", "segments": [
+        {"name": "initial", "duration_s": 2.0, "target_angle_rad": -0.39269908169872414},
+        {"name": "changed", "duration_s": 2.0, "target_angle_rad": 1.1780972450961724}
+      ]}
+    ],
+    "conditions": ["live", "fixed", "replay", "replay_zero"]
+  },
+  "research": {
+    "question": "Does an explicit world-left-positive to image-right-positive coordinate transform support orientation with the unchanged neural graph and motor adapter?",
+    "decision_before_evaluation": "world_beacon uses u=0.5-relative_azimuth/(2*pi). This follows the declared camera convention; it is not a fit to behavior scores. No gains, offsets, weights, or motor signs are changed.",
+    "heldout": "Bearings +/-22.5 and +/-67.5 degrees and two-second intervals are reserved from the one-second cardinal/diagonal neural calibration and previous +/-90-degree reference. This is one continuous eight-second trial per condition, not four independent replicates.",
+    "success_criteria": [
+      "Preserve raw body and input records, synchronized time, source hashes, and exact paired replay controls.",
+      "Report 30-degree on-target fraction and 200-ms sustained acquisition regardless of outcome; do not use this trace to fit another correction."
+    ],
+    "limitations": [
+      "The camera convention does not calibrate biological retinal angles or DNp20 motor semantics.",
+      "Retinal population asymmetry, saturation, and fixed decoder bias can remain after a coordinate correction.",
+      "No learning or reward is enabled."
+    ]
+  }
+}
