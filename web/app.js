@@ -1,8 +1,9 @@
 (() => {
   'use strict';
 
-  const pollMs = 500;
-  const frameMs = 125;
+  const pausedPollMs = 500;
+  const livePollMs = 50;
+  const frameMs = 50;
   const stateTimeoutMs = 2500;
   const frameTimeoutMs = 2000;
   const actionTimeoutMs = 5000;
@@ -38,6 +39,9 @@
   let infoRequested = false;
   let actionPending = false;
   let stateVersion = 0;
+  let lastStatePollAt = 0;
+  let renderedFrameId = null;
+  let forceFrameFetch = false;
 
   async function fetchWithTimeout(url, options, timeoutMs) {
     const controller = new AbortController();
@@ -60,6 +64,19 @@
 
   function isTrialComplete(state) {
     return Boolean(state && (state.trial_complete === true || state.pause_reason === 'trial_limit'));
+  }
+
+  function validFrameId(value) {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+
+  function frameId(state) {
+    return validFrameId(state?.frame_id);
+  }
+
+  function responseFrameId(response) {
+    const value = response.headers.get('X-Frame-Id');
+    return value === null ? null : validFrameId(Number(value));
   }
 
   function setText(node, value) {
@@ -88,6 +105,8 @@
 
   function clearFrame() {
     viewerEpoch += 1;
+    renderedFrameId = null;
+    forceFrameFetch = false;
     els.frame.hidden = true;
     els.frame.removeAttribute('src');
     els.sceneStage.classList.add('is-empty');
@@ -109,6 +128,22 @@
     return state.paused ? 'Paused at the last rendered state.' : 'Current frame from the live simulation. It may run slower than real time.';
   }
 
+  function queueFrame(state, force = false) {
+    if (!isReady(state)) return;
+    const nextFrameId = frameId(state);
+    if (force) {
+      viewerEpoch += 1;
+      forceFrameFetch = true;
+      return;
+    }
+    if (nextFrameId !== null && nextFrameId !== renderedFrameId) {
+      forceFrameFetch = true;
+    } else if (nextFrameId === null && (!state.paused || els.frame.hidden)) {
+      // Compatibility fallback until every runtime includes frame_id.
+      forceFrameFetch = true;
+    }
+  }
+
   function updateControls(state) {
     const available = isReady(state) && !actionPending;
     const completed = isTrialComplete(state);
@@ -123,7 +158,7 @@
     setText(els.pause, completed ? 'Trial complete' : available && state.paused ? 'Resume simulation' : 'Pause simulation');
   }
 
-  function displayState(state, requestError = '') {
+  function displayState(state, requestError = '', forceFrame = false) {
     lastState = state;
     setReadings(state);
     updateControls(state);
@@ -141,6 +176,7 @@
       } else {
         setText(els.sceneCaption, liveFrameCaption(state));
       }
+      queueFrame(state, forceFrame);
       if (!infoRequested) loadInfo();
       return;
     }
@@ -159,6 +195,7 @@
   async function readState() {
     if (statePending) return;
     statePending = true;
+    lastStatePollAt = performance.now();
     const requestVersion = stateVersion;
     try {
       const response = await fetchWithTimeout('/api/state', { cache: 'no-store', headers: { Accept: 'application/json' } }, stateTimeoutMs);
@@ -176,6 +213,11 @@
 
   async function readFrame() {
     if (framePending || !isReady(lastState)) return;
+    const requestedFrameId = frameId(lastState);
+    const needsFrame = forceFrameFetch || (requestedFrameId !== null
+      ? requestedFrameId !== renderedFrameId
+      : !lastState.paused);
+    if (!needsFrame) return;
     framePending = true;
     const epoch = viewerEpoch;
     let nextUrl = null;
@@ -184,6 +226,7 @@
     try {
       const response = await fetchWithTimeout('/api/frame.jpg', { cache: 'no-store', headers: { Accept: 'image/jpeg' } }, frameTimeoutMs);
       if (!response.ok) throw new Error(`Frame unavailable (${response.status}).`);
+      const encodedFrameId = responseFrameId(response);
       const blob = await response.blob();
       if (!blob.size) throw new Error('The simulator returned an empty frame.');
       if (epoch !== viewerEpoch || !isReady(lastState)) return;
@@ -201,6 +244,8 @@
       els.sceneStage.classList.remove('is-empty');
       els.sceneStage.setAttribute('aria-busy', 'false');
       setText(els.sceneCaption, liveFrameCaption(lastState));
+      renderedFrameId = encodedFrameId ?? requestedFrameId;
+      forceFrameFetch = false;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
     } catch (_) {
       if (isReady(lastState)) {
@@ -236,7 +281,7 @@
       }, actionTimeoutMs);
       const state = await response.json().catch(() => null);
       if (!response.ok || !state) throw new Error(state?.error || `Action failed (${response.status}).`);
-      displayState(state);
+      displayState(state, '', true);
       setActionMessage(payload.action === 'reset' ? 'Trial reset: paused and resting.' : 'Control applied.');
     } catch (error) {
       setActionMessage(error instanceof Error ? error.message : 'The action could not be applied.', true);
@@ -279,8 +324,13 @@
   els.pause.addEventListener('click', () => sendAction({ action: lastState?.paused ? 'resume' : 'pause' }));
   els.reset.addEventListener('click', () => sendAction({ action: 'reset' }));
 
+  function pollStateWhenDue() {
+    const cadence = isReady(lastState) && !lastState.paused ? livePollMs : pausedPollMs;
+    if (!statePending && performance.now() - lastStatePollAt >= cadence) readState();
+  }
+
   readState();
-  window.setInterval(readState, pollMs);
+  window.setInterval(pollStateWhenDue, livePollMs);
   window.setInterval(readFrame, frameMs);
   window.addEventListener('beforeunload', () => { if (activeFrameUrl) URL.revokeObjectURL(activeFrameUrl); });
 })();
