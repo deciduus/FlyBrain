@@ -4,7 +4,7 @@ A personal research playground for biomimetic AI anchored in measured fly-brain 
 
 Status: a live MaleCNS service now runs the full retained graph: **166,700 neurons and 25,582,938 directed connections**. Its neural readouts can drive the FlyGym/MuJoCo body through an explicit experimental adapter. Directional beacons use body-heading feedback; the optional physical landmark arena uses full body pose and finite-object retinal rays. Dynamics and readout weights remain fixed; learning is off and natural walking competence is unvalidated.
 
-**Active goal:** a [persistent biomimetic organism](docs/organism-goal.md), integrating sensing and action, learning and retention, then testing transfer to unfamiliar bodies and tools. **Current priority, September 13:** investigate the visual-response bias and establish a checked neural persistence boundary while preserving the measured whole-graph baseline. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category; [brain runtime evidence](docs/brain-runtime-evidence.md) records the first experiment.
+**Project goal, currently paused by the user:** a [persistent biomimetic organism](docs/organism-goal.md), integrating sensing and action, learning and retention, then testing transfer to unfamiliar bodies and tools. The [sprint status and restart backlog](docs/sprint-status.md) records the September 13 checkpoint. The live service remains a fixed-weight baseline; isolated conditioning experiments are accounted for separately. The [brain-first shortlist](docs/research/brain-first-shortlist.md) compares five leads per category; [brain runtime evidence](docs/brain-runtime-evidence.md) records the first experiment.
 
 ## Run the brain experiment
 

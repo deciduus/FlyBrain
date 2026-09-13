@@ -2,6 +2,11 @@
 
 Planning note, September 12, 2026. The steps below are proposed experiments; they are not implemented capabilities.
 
+**September 13 pause checkpoint:** use the [sprint status and restart backlog](sprint-status.md)
+for the current order and completion evidence. The older candidate inventory
+below is retained as design history. Do not treat it as autonomous authorization
+to continue while the goal is paused.
+
 **September 13 priority update:** the [brain-first shortlist](research/brain-first-shortlist.md) supersedes the starting sequence below. The immediate target is an inspectable whole retained-MaleCNS neural baseline. Body perturbation, sensory targets, and reduced circuits remain optional supporting experiments; they do not need to be completed before brain work.
 
 The current [branch map](research-branches.md) documents three directions: grounded biomimetic control (active), transfer to software tools (later), and an exploratory alien-scientist/space-chemist direction (later). The active [controller research protocol](controller-research.md) begins with causal interventions on the inherited corrective mechanism, followed by a biologically grounded proprioceptive predictor and a testable active-inference candidate. This note retains the broader candidate inventory; it is not a required sequence of features.

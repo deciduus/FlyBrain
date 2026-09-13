@@ -2,6 +2,17 @@
 
 Reviewed September 12, 2026 against the packages installed in `.runtime/flygym`.
 
+This is the historical body-baseline record. The later retained MaleCNS
+runtime is documented in [brain runtime evidence](brain-runtime-evidence.md);
+the statement below about no loaded connectome applies to that earlier body
+baseline, not the September 13 neural service.
+
+The experimental `flybrain/conditioning.py` current-input wrapper adapts
+DOOMFLY's `doom/native.py` at revision
+`71ecf53d78eaffaf1a57ed7b0ccf5d458abc9f33`. Its MIT copyright and complete
+license are retained in `third_party/DOOMFLY-LICENSE.txt`. The candidate
+plasticity rule is a separately declared project hypothesis.
+
 | Component | Version / source | What it contributes | Published license |
 | --- | --- | --- | --- |
 | [FlyGym](https://github.com/NeLy-EPFL/flygym) | 2.1.0 | NeuroMechFly body composition, simulation interface, and packaged controller examples | Apache-2.0 |

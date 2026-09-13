@@ -1,7 +1,11 @@
-# Persistent biomimetic organism: the active goal
+# Persistent biomimetic organism: project objective
 
 Accepted September 13, 2026. This document preserves the full project objective
 and distinguishes it from the smaller experiments used to reach it.
+
+**Paused by the user, September 13, 2026.** Finish and record the current
+conditioning sprint, then stop autonomous work. The objective remains intact
+and incomplete. See the [sprint status and restart backlog](sprint-status.md).
 
 Build a biologically grounded artificial organism: a persistent brain-body
 system that develops useful capabilities through experience, then investigate
@@ -87,7 +91,7 @@ hardware evidence, beyond a simulated mesh.
 | Wings | Separate tethered articulation probe has measured joint response | Forces, sensory feedback and neural wing control integrated with the organism |
 | Antennae | Functional sensing/articulation branch documented | Anatomical mounts, sensory models, circuit interfaces and measured contribution |
 | Continuous identity | Neural state persists during a running trial; two [fresh-process continuation runs](findings/2026-09-13-neural-persistence.md) match exactly | Coherent body/controller/environment restoration, longer and more varied continuation tests |
-| Learning and retention | Fixed-weight baseline and candidate circuit references | Implemented, justified plasticity with acquisition, retention and changed-condition evidence |
+| Learning and retention | [Isolated candidate plasticity and parameter persistence](findings/2026-09-13-conditioning.md) implemented and measured; all four plastic arms depress the full selected edge set, including without teacher current | A physiologically justified mechanism with timing/cue specificity, useful acquisition, delayed retention and changed-condition evidence |
 | Transfer and capability exploration | Research branches and candidate bounded tasks documented | Measured competence and transfer with adapter contributions accounted for |
 
 The [findings index](findings/README.md) is the evidence ledger. These status
@@ -109,9 +113,11 @@ plans or a passing implementation test alone.
    a controller gain adjustment is a separately declared engineering baseline.
 4. Extend the physical feedback interface to justified bodily and antennal
    channels and wing mechanics, with contribution tests for each addition.
-5. Introduce candidate circuit-specific plasticity and the acquisition,
-   retention, reversal and transfer experiments above. This work need not wait
-   for every appendage to be complete if its required interfaces are explicit.
+5. The first candidate plasticity attempt now records its failed timing and
+   selectivity controls. Diagnose recurrent cue spread and teacher dynamics
+   before changing the mechanism or promoting it into behavior. Acquisition,
+   delayed retention, reversal and transfer remain required. This work need
+   not wait for every appendage to be complete if its interfaces are explicit.
 6. Reuse the resulting organism in unfamiliar bodies and bounded tool/science
    tasks. Report benefits, failures and the additional machinery supplied.
 
