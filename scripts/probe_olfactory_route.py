@@ -60,6 +60,22 @@ def load_annotations(root: Path, ids: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return types, sides, classes
 
 
+def electrical_eln_to_eln_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
+    """Edges between cholinergic antennal-lobe local neurons (same source rule as eLN-to-PN).
+
+    Huang et al. 2010 (doi:10.1016/j.neuron.2010.08.025) Figure 4: reciprocal eLN-eLN
+    coupling with similar coupling ratios in both directions (about 0.025) and a
+    spike-triggered postsynaptic response of about 0.5 to 1.2 mV that begins before
+    the presynaptic spike, i.e. largely electrical.
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    eln = (classes == "ALLN") & (consensus == "acetylcholine")
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    return np.flatnonzero(eln[sources] & eln[post])
+
+
 def electrical_eln_to_pn_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """Edges from cholinergic antennal-lobe local neurons onto antennal-lobe projection neurons.
 
@@ -118,6 +134,16 @@ def run(plan_path: Path, output: Path) -> dict:
         zero_edges = electrical_eln_to_pn_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
         if not len(zero_edges):
             raise ValueError("edge rule selected no edges")
+    eln_eln_weight = plan.get("eln_to_eln_weight")
+    eln_eln_edges = np.zeros(0, dtype=np.int64)
+    if eln_eln_weight is not None:
+        eln_eln_weight = float(eln_eln_weight)
+        if not 0.0 <= eln_eln_weight < 100.0:
+            raise ValueError("eln_to_eln_weight must be in [0, 100)")
+        graph_arrays = np.load(graph)
+        eln_eln_edges = electrical_eln_to_eln_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
+        if not len(eln_eln_edges):
+            raise ValueError("eLN-to-eLN rule selected no edges")
     orn_types = sorted(t for t in np.unique(types) if t.startswith(plan["orn_prefix"]))
     if not orn_types:
         raise ValueError("No ORN types in the retained graph")
@@ -184,6 +210,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "kc_cells_total": int(len(kc)), "weight_scales": scales, "orn_type_stride": stride,
               "sign_variant": sign_variant, "flipped_edges": int(len(flip_edges)), "damping": damping_plan,
               "edge_rule": edge_rule, "edge_rule_replacement_weight": replacement_weight, "zeroed_edges": int(len(zero_edges)),
+              "eln_to_eln_weight": eln_eln_weight, "eln_to_eln_edges": int(len(eln_eln_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "conditions": {}, "provenance": provenance}
@@ -202,6 +229,8 @@ def run(plan_path: Path, output: Path) -> dict:
         if len(zero_edges):
             # Zero (declared lower bound) or a fixed measured electrical-coupling equivalent per edge.
             model.weight[zero_edges] = np.float32(replacement_weight)
+        if len(eln_eln_edges):
+            model.weight[eln_eln_edges] = np.float32(eln_eln_weight)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])

@@ -1,0 +1,40 @@
+{
+  "schema": "flybrain.olfactory_route_probe.v1",
+  "question": "All three measured antennal-lobe facts at once: eLN-to-PN 0.6 mV per spike (Yaksi 2010 Fig. 4C), eLN-to-eLN 0.8 mV per spike (Huang 2010 Fig. 4F, graphical estimate 0.5 to 1.2 mV), Seki-fitted adaptation. Does the cluster settle and the Kenyon cell code hold?",
+  "selection_rule": "Every fifth ORN type in sorted name order (stride 5, 11 types); source weight and signs; eLN-to-PN edges set to 3.8 units (0.6 mV per spike, Yaksi 2010); eLN-to-eLN edges set to 5.1 units (0.8 mV per spike, Huang 2010 Fig. 4F). Adaptation: tau 500 ms, b 0.23 (least adapting class, 60.5 percent); no depression.",
+  "source_basis": "Yaksi & Wilson 2010 doi:10.1016/j.neuron.2010.08.041 Fig. 4C; Huang et al. 2010 doi:10.1016/j.neuron.2010.08.025 Fig. 4D and 4F (user-supplied PDF, figure inspected); Seki et al. 2010 Table 1. Peak per unit weight in this proxy is 0.157 mV.",
+  "step_ms": 5,
+  "prestimulus_ms": 500,
+  "stimulus_ms": 1000,
+  "poststimulus_ms": 1500,
+  "late_window_ms": 500,
+  "sustained_definition": "Any whole-graph spike in the final late_window_ms, which begins 1000 ms after input ends.",
+  "stimulus_current": 15.0,
+  "orn_type_stride": 5,
+  "weight_scales": [
+    1.0
+  ],
+  "readout_types": [
+    "APL",
+    "MBON11",
+    "PPL101"
+  ],
+  "kc_prefix": "KC",
+  "orn_prefix": "ORN_",
+  "predictions_before_run": [
+    "silence control: zero spikes",
+    "the source graph gives 1.6 mV per eLN-to-eLN spike against a measured 0.8; halving the mutual drive raises the coincidence needed to sustain from about 5 to about 9 partner spikes; whether that is enough to stop a 137-cell loop with 47 partners each is the measurement"
+  ],
+  "boundary": "Fresh NativeBrain plus fresh damping state per condition; no learning, body, encoder, action or reward. Constants are taken from one measured synapse type and applied to all synapses; that universality is the hypothesis under test.",
+  "edge_rule": {
+    "name": "eln_to_pn_electrical",
+    "weight": 3.8
+  },
+  "damping": {
+    "depress_factor": 1.0,
+    "tau_rec_ms": 1006.0,
+    "adapt_b": 0.23,
+    "tau_adapt_ms": 500.0
+  },
+  "eln_to_eln_weight": 5.1
+}
