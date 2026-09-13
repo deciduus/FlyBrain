@@ -1,0 +1,31 @@
+{
+  "schema": "flybrain.tonic_input.plan.v1",
+  "name": "tonic-input-v1",
+  "parameters": {
+    "duration_s": 1.0,
+    "late_window_s": 0.5,
+    "observation_interval_ms": 20.0,
+    "neural_step_ms": 5.0,
+    "lamina_biases": [0.0, 6.0, 12.0],
+    "background_luminance": 0.0,
+    "retina_intensity": 1.0,
+    "beacon_width": 0.12,
+    "base_stimuli": [
+      {"id": "dark", "type": "dark_retina"},
+      {"id": "annotation_left", "type": "annotation_left"},
+      {"id": "annotation_right", "type": "annotation_right"},
+      {"id": "bilateral", "type": "bilateral_retina"},
+      {"id": "world_beacon_neg90", "type": "world_beacon", "bearing_deg": -90.0},
+      {"id": "world_beacon_pos90", "type": "world_beacon", "bearing_deg": 90.0}
+    ],
+    "repeat_stimulus_ids": ["dark", "annotation_left", "annotation_right"],
+    "repeat_biases": [0.0, 12.0]
+  },
+  "research": {
+    "question": "How does the declared tonic lamina current alter the complete retained graph's response to fixed retinal inputs?",
+    "design": "Each predeclared condition constructs a fresh NativeBrain and runs exactly one simulated second. The last 0.5 seconds are summarized; selected conditions have exact same-bias repeats.",
+    "comparison_boundary": "This is a fixed-dynamics neural intervention. Decoder outputs are measured and never applied to a body.",
+    "decision_boundary": "No search, fitting, or default selection is performed from these results.",
+    "claim_scope": "whole_graph_tonic_input_intervention"
+  }
+}
