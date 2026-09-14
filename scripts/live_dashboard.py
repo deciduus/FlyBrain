@@ -94,7 +94,17 @@ def _scan():
             active = s
         else:
             recent.append(s)
-    return {"active": active, "recent": recent[:8], "ts": time.strftime("%H:%M:%S")}
+    return {"active": active, "recent": recent[:8], "activity": _activity(), "ts": time.strftime("%H:%M:%S")}
+
+
+def _activity():
+    try:
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from flybrain.runlog import tail
+        return tail(20)
+    except Exception:
+        return []
 
 
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
@@ -143,6 +153,7 @@ border:1px solid var(--line);border-radius:10px;padding:11px 14px}
 <div class=head><div><div class=eyebrow>Virtual fly &middot; run monitor</div><h1>FlyBrain Live</h1></div>
 <div class=rec><span class=dot id=dot></span><span id=clock>&mdash;</span></div></div>
 <div id=now></div>
+<div class=feed><h3>Backend activity &middot; live</h3><div id=activity></div></div>
 <div class=feed><h3>Recent runs</h3><div id=feed></div></div>
 </div>
 <script>
@@ -192,10 +203,21 @@ function renderFeed(list){
       <span class="st ${ok?'ok':'run'}">${ok?'done':(a.status||'')}${a.wall?` &middot; ${a.wall}s`:''}</span></div>`;
   }).join('')||"<div class=row><span class=desc style=color:var(--quiet)>no runs yet</span></div>";
 }
+function renderActivity(list){
+  const el=$("#activity");
+  if(!list||!list.length){el.innerHTML="<div class=row><span class=desc style=color:var(--quiet)>no backend activity logged yet</span></div>";return;}
+  const kc={brain:'r',run:'c',body:'o',gait:'o',result:'c',note:'r'};
+  el.innerHTML=list.map(a=>{
+    const dt=a.detail||{}; const bits=Object.entries(dt).slice(0,4).map(([k,v])=>`${k} ${v}`).join(' &middot; ');
+    return `<div class=row><span class="tag ${kc[a.kind]||'r'}">${a.clock||''}</span>
+      <span class=desc>${a.event}${bits?` <small>${bits}</small>`:''}</span>
+      <span class="st" style=color:var(--quiet)>${a.kind||''}</span></div>`;
+  }).join('');
+}
 async function tick(){
   try{const d=await (await fetch('/live',{cache:'no-store'})).json();
-    $("#clock").textContent=d.ts; $("#dot").className="dot"+(d.active&&d.active.live?" on":"");
-    renderNow(d.active); renderFeed(d.recent);
+    $("#clock").textContent=d.ts; $("#dot").className="dot"+((d.active&&d.active.live)||(d.activity&&d.activity[0]&&(Date.now()/1000-d.activity[0].ts)<8)?" on":"");
+    renderNow(d.active); renderFeed(d.recent); renderActivity(d.activity);
   }catch(e){$("#clock").textContent="offline";}
 }
 tick(); setInterval(tick,2000);

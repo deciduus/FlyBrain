@@ -41,6 +41,10 @@ from flybrain.event_plasticity import MeasuredEventPlasticity
 from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 from scripts.run_conditioning_probe_v2 import trial_layout
+try:
+    from flybrain.runlog import log as _rlog
+except Exception:
+    def _rlog(*a, **k): pass
 
 
 def _teacher_mask(plan: dict, pulses, total_bins: int) -> "np.ndarray":
@@ -322,6 +326,7 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
                       for name, arm in zip(names, plan["conditions"])}
         baseline = assemble({cue: [base_futs[(cue, ph)].result() for ph in phases] for cue in cues})
         result["baseline"] = baseline
+        _rlog(f"conditioning start: {plan.get('cue_a','A')} vs {plan.get('cue_b','B')}", kind="run", rule=rule_name, arms=len(names))
         print(json.dumps({"phase": "baseline", "responses": responses_line(baseline),
                           "kc": {k: v["kc_active"] for k, v in baseline.items()}}), flush=True)
         # Stage 2: an arm's tests start as soon as its training finishes; weight-reset tests are independent.
@@ -336,6 +341,7 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
             summary["mbon_spike_changes"] = {k: v["mbon_response_spikes"] - baseline[k]["mbon_response_spikes"] for k, v in summary["tests"].items()}
             result["conditions"][name] = summary
             write_json(output / "run.json", result)
+            _r=responses_line(summary["tests"]); _rlog(f"arm {name}", kind="run", A=_r.get("A",["?"])[0], B=_r.get("B",["?"])[0])
             print(json.dumps({"phase": name, "changed": summary["changed_edge_count"], "below0.9": summary["edges_below_0.9"],
                               "above1.1": summary["edges_above_1.1"], "teacher": summary["teacher_spikes_training"],
                               "responses": responses_line(summary["tests"])}), flush=True)

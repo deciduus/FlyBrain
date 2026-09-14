@@ -28,6 +28,10 @@ from flybrain.odor_world import ReceptorIndex, pulse_current_series
 from flybrain.shared_graph import load_shared_graph, lower_process_priority, make_brain
 from flybrain.timing_plasticity import restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
+try:
+    from flybrain.runlog import log as _rlog
+except Exception:
+    def _rlog(*a, **k): pass
 
 
 def run(plan_path: Path, output: Path) -> dict:
@@ -93,6 +97,7 @@ def run(plan_path: Path, output: Path) -> dict:
         line = {"window": w, "t_s": round((w + 1) * seconds, 2)}
         line.update({k: round(v[-1], 1) for k, v in per_window.items()})
         line.update({k: round(v[-1], 1) for k, v in per_cell.items()})
+        if w % 4 == 0: _rlog(f"rest {round((w+1)*seconds,1)}s", kind="brain", KC=line.get("Kenyon_Cell"), PPL=line.get("PPL101"), all=line.get("all"))
         print(json.dumps(line), flush=True)
     result = {"schema": "flybrain.long_rest.v1", "plan": str(plan_path.relative_to(ROOT)), "config": config_record,
               "background": background_record, "rates_hz_per_window": per_window, "readout_hz_per_window": per_cell,
