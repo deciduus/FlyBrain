@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
 from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import file_sha256, import_native_brain, write_json
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.shared_graph import load_shared_graph, lower_process_priority, make_brain
 from flybrain.timing_plasticity import restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 
@@ -41,7 +42,8 @@ def run(plan_path: Path, output: Path) -> dict:
     provenance = {str(p.relative_to(ROOT)): file_sha256(p) for p in
                   (Path(__file__).resolve(), ROOT / "flybrain/brain_configuration.py", ROOT / "flybrain/damped.py",
                    ROOT / "flybrain/native/kernel_damped.cpp", plan_path, ROOT / plan["brain_configuration"], graph, dll)}
-    model = NativeBrain(graph)
+    lower_process_priority()
+    model = make_brain(NativeBrain, load_shared_graph(graph))  # memory-mapped read-only graph, private weights
     damping, config_record = configure_brain(config, model, graph)
     ids = np.asarray(model.ids)
     types, sides, classes = load_annotations(ROOT, ids)

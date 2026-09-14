@@ -502,7 +502,7 @@ def pulse_concentration(
     return switched_on(t - onset) - switched_on(t - onset - duration)
 
 
-def pulse_current_series(
+def pulse_current_sparse(
     receptors: ReceptorIndex,
     orn_type: str,
     onset_ms: float,
@@ -513,8 +513,12 @@ def pulse_current_series(
     tail_ms: float = 1500.0,
     distance_mm: float = 1.0,
     diffusivity_mm2_s: float = 5.0,
-) -> tuple[list[np.ndarray], dict[str, Any]]:
-    """Current vectors, one per bin, for one ORN type driven equally on both sides.
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Driven cell indices and one float32 current per bin, for one ORN type driven equally on both sides.
+
+    This is the compact form of ``pulse_current_series``: a dense vector per bin
+    costs one float per neuron per bin (four gigabytes for ten 3 s series of
+    the conditioning probe), while every driven cell receives the same value.
 
     The concentration time course is the diffusion pulse above at
     ``distance_mm``; its amplitude is set by bisection so that the peak rate
@@ -563,11 +567,7 @@ def pulse_current_series(
     rates = rates_for_scale(scale)
     currents = currents_for_rates(rates)
     indices = np.concatenate([receptors.indices(orn_type, side) for side in ("L", "R", "unknown")])
-    series = []
-    for value in currents:
-        vector = np.zeros(receptors.neuron_count, dtype=np.float32)
-        vector[indices] = np.float32(value)
-        series.append(np.ascontiguousarray(vector, dtype=np.float32))
+    values = np.asarray([np.float32(value) for value in currents], dtype=np.float32)  # the per-bin float32 each cell receives
     record = {
         "model": TRANSDUCTION_MODEL, "orn_type": orn_type, "cell_counts": receptors.counts(orn_type),
         "step_ms": step, "bins": bins, "onset_ms": onset, "duration_ms": duration, "tail_ms": tail,
@@ -578,4 +578,29 @@ def pulse_current_series(
         "concentration_time_course": "transient diffusion pulse, C = Q/(4 pi D r) erfc(r / 2 sqrt(D t)), on minus off",
         "bilateral": "equal concentration at both antennae; L, R and unknown-side cells driven alike",
     }
-    return series, record
+    return indices, values, record
+
+
+def dense_pulse_row(neuron_count: int, indices: np.ndarray, value: np.float32) -> np.ndarray:
+    """The per-bin current vector of a sparse pulse series: zero everywhere but the driven cells."""
+    vector = np.zeros(neuron_count, dtype=np.float32)
+    vector[indices] = np.float32(value)
+    return np.ascontiguousarray(vector, dtype=np.float32)
+
+
+def pulse_current_series(
+    receptors: ReceptorIndex,
+    orn_type: str,
+    onset_ms: float,
+    duration_ms: float,
+    peak_rate_hz: float,
+    step_ms: float = 5.0,
+    *,
+    tail_ms: float = 1500.0,
+    distance_mm: float = 1.0,
+    diffusivity_mm2_s: float = 5.0,
+) -> tuple[list[np.ndarray], dict[str, Any]]:
+    """Dense current vectors, one per bin (see pulse_current_sparse for the compact form)."""
+    indices, values, record = pulse_current_sparse(receptors, orn_type, onset_ms, duration_ms, peak_rate_hz, step_ms,
+                                                   tail_ms=tail_ms, distance_mm=distance_mm, diffusivity_mm2_s=diffusivity_mm2_s)
+    return [dense_pulse_row(receptors.neuron_count, indices, value) for value in values], record
