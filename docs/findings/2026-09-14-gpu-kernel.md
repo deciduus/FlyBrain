@@ -36,10 +36,10 @@ Same brain, same 2 s input, wall time of `step_with_current` per simulated secon
 | condition | CPU `Damping` | GPU `DampingGPU` | ratio |
 |---|---|---|---|
 | machine otherwise idle (first parity run, kernel before the phase restructure) | 4.31 s | 6.69 s | GPU 1.55x slower |
-| machine otherwise idle, final kernel (profiled: 20.4 ms kernel + 2.9 ms host per 5 ms bin) | 4.31 s (same run as above) | 4.66 s | GPU 1.08x slower |
+| final kernel, measured while the same four other runs were active (profile: 20.4 ms kernel + 2.9 ms host per 5 ms bin = 23.3 ms) | not measured idle | 4.66 s | see next row |
 | four other full-graph runs on the machine (46 percent CPU load), interleaved 50-bin chunks so both see the same load | 9.29 s | 4.33 s | GPU 2.1x faster |
 
-So on an idle machine the GPU route is not faster than the CPU kernel for this sparse workload; the measured gain is only that the GPU is immune to the CPU contention of parallel runs, which is what the conditioning probes actually face when several run at once. The CPU-only number under contention was measured with another session's four processes running; it is the realistic number for that situation, not an artifact of the test.
+The GPU's own time barely depends on the machine load (4.33 to 4.66 s per simulated second in every run), so on an idle machine the final kernel is at best on a par with the CPU kernel (4.31 s): the GPU route is not faster than the CPU kernel for this sparse workload. The measured gain is that the GPU is immune to the CPU contention of parallel runs (four other full-graph runs doubled the CPU kernel's time to 9.29 s), which is the situation the conditioning probes are in when several run at once. An idle-machine measurement of the final kernel is still owed; run `tests/test_damped_gpu_parity.py` on a quiet machine to get it.
 
 Per-phase profile of the final GPU kernel (`FLYBRAIN_GPU_PROFILE=1`, realtime counter read by lane 0 at every barrier, ms per 5 ms bin, 200 bins spanning rest and odor; 20.4 ms total):
 
