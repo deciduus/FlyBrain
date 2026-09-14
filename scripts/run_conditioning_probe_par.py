@@ -2,9 +2,14 @@
 
 Same protocol, same numbers as scripts/run_conditioning_probe_v2.py: every
 training arm and every cue test is a fresh brain, so they are independent jobs.
-This driver runs them across worker processes (each worker loads the graph once
-and keeps it). Output layout and run.json shape match the serial script so the
-findings tooling reads both. Run in .runtime/brain/venv.
+This driver runs them across worker processes. Each worker memory-maps the
+shared derived graph once (flybrain.shared_graph) and builds every fresh brain
+from it, applying the plan's cached index sets (flybrain.brain_configuration);
+only the mutable weight vector and the state are private per brain, so a worker
+holds about PER_WORKER_BYTES and the default worker count is cpu_count - 2
+capped by available memory. Workers run below normal priority. Output layout and
+run.json shape match the serial script so the findings tooling reads both. Run
+in .runtime/brain/venv.
 """
 from __future__ import annotations
 
@@ -30,7 +35,8 @@ if str(ROOT) not in sys.path:
 from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import file_sha256, import_native_brain, write_json
 from flybrain.conditioning import CandidateEligibilityPlasticity
-from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.odor_world import ReceptorIndex, pulse_current_sparse
+from flybrain.shared_graph import default_workers, load_shared_graph, lower_process_priority, make_brain
 from flybrain.event_plasticity import MeasuredEventPlasticity
 from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
@@ -38,6 +44,7 @@ from scripts.run_conditioning_probe_v2 import trial_layout
 
 _CTX = None
 _USE_GPU = False
+PER_WORKER_BYTES = 800_000_000  # measured: ~605 MB steady, ~936 MB peak RSS (~0.70 GB private USS) per worker (docs/findings/2026-09-14-memory-diet.md)
 
 
 def _worker_init(counter=None, gpu_workers=0):
@@ -45,6 +52,7 @@ def _worker_init(counter=None, gpu_workers=0):
     tests/test_damped_gpu_parity.py); the rest use the CPU kernel."""
     global _USE_GPU
     faulthandler.enable(file=sys.stderr, all_threads=True)
+    lower_process_priority()
     if counter is not None and gpu_workers > 0:
         with counter.get_lock():
             rank = counter.value
@@ -64,8 +72,8 @@ def context(plan_path: Path, output: Path) -> dict:
     dll = source / "outputs/doom/libneural.dll"
     NativeBrain = import_native_brain(source, dll)
     receptors = ReceptorIndex.from_annotations(ROOT)
-    probe = NativeBrain(graph)
-    index = {int(r): i for i, r in enumerate(probe.ids)}
+    shared = load_shared_graph(graph)  # memory-mapped read-only arrays, one page-cache copy for every worker
+    index = {int(r): i for i, r in enumerate(shared.ids)}
     mbon, teacher = index[plan["mbon_id"]], index[plan["teacher_id"]]
     circuit = ROOT / plan["circuit_run"]
     with np.load(circuit / "eligible_edges.npz", allow_pickle=False) as saved:
@@ -73,29 +81,21 @@ def context(plan_path: Path, output: Path) -> dict:
         edges = np.asarray(saved["edge_index"][mask], dtype=np.int64)
         pres = np.asarray(saved["source_graph_index"][mask], dtype=np.int64)
         base = saved["weight"][mask].copy()
-    if np.any(probe.post[edges] != mbon) or not np.array_equal(probe.weight[edges], base):
+    if np.any(shared.post[edges] != mbon) or not np.array_equal(shared.weight[edges], base):
         raise ValueError("Eligible edges do not match the graph")
-    n = int(probe.n)
-    probe_ids = np.asarray(probe.ids)
-    del probe
-    gc.collect()
+    n = int(shared.n)
+    probe_ids = np.asarray(shared.ids)
     dt = plan["step_ms"]
     cue_types = {"A": plan["cue_a"], "B": plan["cue_b"]}
     phases = [float(x) for x in plan.get("test_peak_rates_hz", [plan["peak_rate_hz"]])]
-    series = {}
-    for cue, orn_type in cue_types.items():
-        for peak in sorted(set([float(plan["peak_rate_hz"])] + phases)):
-            vectors, _ = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
-                                              peak, float(dt), tail_ms=float(plan["trial_tail_ms"]))
-            series[(cue, peak)] = vectors
     teacher_vector = np.zeros(n, dtype=np.float32)
     teacher_vector[teacher] = plan["teacher_current"]
     types_all, _, classes_all = load_annotations(ROOT, probe_ids)
     background, background_record = background_currents(config, n, types_all, classes_all, receptors)
     zero = np.ascontiguousarray(background, dtype=np.float32)
     selected = np.concatenate((np.unique(pres), [teacher, mbon])).astype(np.int64)
-    _CTX = dict(output=output, plan=plan, config=config, graph=graph, NativeBrain=NativeBrain, mbon=mbon, teacher=teacher,
-                edges=edges, pres=pres, base=base, n=n, dt=dt, series=series, teacher_vector=teacher_vector,
+    _CTX = dict(output=output, plan=plan, config=config, graph=graph, shared=shared, NativeBrain=NativeBrain, mbon=mbon, teacher=teacher,
+                edges=edges, pres=pres, base=base, n=n, dt=dt, receptors=receptors, teacher_vector=teacher_vector,
                 background=background, background_record=background_record, zero=zero, selected=selected,
                 onset_bin=plan["odor_onset_ms"] // dt, response_end=(plan["odor_onset_ms"] + plan["odor_duration_ms"] + 200) // dt,
                 phases=phases, cue_types=cue_types, rule_name=plan.get("rule", "candidate_eligibility"))
@@ -103,7 +103,7 @@ def context(plan_path: Path, output: Path) -> dict:
 
 
 def fresh_brain(c):
-    model = c["NativeBrain"](c["graph"])
+    model = make_brain(c["NativeBrain"], c["shared"])  # private weight copy over the shared graph
     if _USE_GPU:
         from flybrain.damped_gpu import DampingGPU
         damping, record = configure_brain(c["config"], model, c["graph"], damping_class=DampingGPU)
@@ -114,12 +114,28 @@ def fresh_brain(c):
     return model, damping, record
 
 
-def run_trial(c, model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, phase=None):
-    plan, dt = c["plan"], c["dt"]
-    vectors = c["series"][(cue, float(plan["peak_rate_hz"]) if phase is None else phase)]
-    total = lead_bins + len(vectors)
+def series_job(plan_path: Path, cue: str, peak: float) -> tuple[np.ndarray, np.ndarray, dict]:
+    """The odor pulse of one cue at one peak rate in sparse form (driven cells, one float32 per bin), plus its record."""
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    receptors = ReceptorIndex.from_annotations(ROOT)
+    orn_type = {"A": plan["cue_a"], "B": plan["cue_b"]}[cue]
+    return pulse_current_sparse(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
+                                float(peak), float(plan["step_ms"]), tail_ms=float(plan["trial_tail_ms"]))
+
+
+def odor_drive(c, series, row: int) -> np.ndarray:
+    """Bin ``row`` of a sparse series over the background: the same float32 sum as (dense row + background)."""
+    indices, values = series[0], series[1]
+    drive = c["background"].copy()
+    drive[indices] = values[row] + c["background"][indices]
+    return drive
+
+
+def run_trial(c, model, damping, series, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset):
+    dt = c["dt"]
+    total = lead_bins + len(series[1])
     for row in range(total):
-        drive = c["zero"] if row < lead_bins else vectors[row - lead_bins] + c["background"]
+        drive = c["zero"] if row < lead_bins else odor_drive(c, series, row - lead_bins)
         if teacher_mask[row]:
             drive = drive + c["teacher_vector"]
         observed, _ = damping.step_with_current(np.ascontiguousarray(drive, dtype=np.float32), dt)
@@ -130,8 +146,10 @@ def run_trial(c, model, damping, cue, teacher_mask, lead_bins, plasticity, count
     return total
 
 
-def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, state_name: str | None) -> dict:
-    """One cue test on a fresh brain: identical to one inner iteration of the serial test_cues."""
+def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, state_name: str | None, series) -> dict:
+    """One cue test on a fresh brain: identical to one inner iteration of the serial test_cues.
+
+    ``series`` is the sparse odor pulse of (cue, phase) from series_job."""
     c = context(plan_path, output)
     model, damping, _ = fresh_brain(c)
     if state_name is not None:
@@ -143,11 +161,11 @@ def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, 
             restored.set_enabled(False)
             restored.trace.fill(0)
             del restored
-    rows = len(c["series"][(cue, phase)])
+    rows = len(series[1])
     selected = c["selected"]
     counts = np.zeros((rows, len(selected)), dtype=np.int32)
     totals = np.zeros(rows, dtype=np.int64)
-    run_trial(c, model, damping, cue, np.zeros(rows, dtype=bool), 0, None, counts, totals, 0, phase)
+    run_trial(c, model, damping, series, np.zeros(rows, dtype=bool), 0, None, counts, totals, 0)
     lo, hi = c["onset_bin"], c["response_end"]
     path = output / f"{label}-test-{cue}-peak{phase:g}.npz"
     np.savez_compressed(path, selected_indices=selected, selected_counts=counts, total_counts=totals)
@@ -158,8 +176,10 @@ def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, 
             "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path)}
 
 
-def train_job(plan_path: Path, output: Path, name: str) -> dict:
-    """One training arm: identical to the serial per-arm block up to and excluding its tests."""
+def train_job(plan_path: Path, output: Path, name: str, series) -> dict:
+    """One training arm: identical to the serial per-arm block up to and excluding its tests.
+
+    ``series`` is the sparse odor pulse of the arm's cue at the plan's peak rate."""
     c = context(plan_path, output)
     plan = c["plan"]
     arm = next(a for a in plan["conditions"] if a["name"] == name)
@@ -182,7 +202,7 @@ def train_job(plan_path: Path, output: Path, name: str) -> dict:
     totals = np.zeros(trials * layout["bins"], dtype=np.int64)
     offset = 0
     for _ in range(trials):
-        offset += run_trial(c, model, damping, arm["cue"], layout["teacher"], layout["lead_bins"], rule, counts, totals, offset)
+        offset += run_trial(c, model, damping, series, layout["teacher"], layout["lead_bins"], rule, counts, totals, offset)
     changed = np.flatnonzero(model.weight != configured)
     if not np.isin(changed, c["edges"]).all():
         raise AssertionError("Unexpected changes outside declared eligible weights")
@@ -243,11 +263,6 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
                         plan_path, ROOT / plan["brain_configuration"], graph, dll, circuit / "manifest.json"]
     provenance = {str(p.relative_to(ROOT)): file_sha256(p) for p in provenance_paths}
     write_json(output / "provenance.json", provenance)
-    receptors = ReceptorIndex.from_annotations(ROOT)
-    for cue, orn_type in (("A", plan["cue_a"]), ("B", plan["cue_b"])):
-        _, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
-                                         float(plan["peak_rate_hz"]), float(plan["step_ms"]), tail_ms=float(plan["trial_tail_ms"]))
-        write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
     phases = [float(x) for x in plan.get("test_peak_rates_hz", [plan["peak_rate_hz"]])]
     if not phases or any(x <= 10 or x > 200 for x in phases):
         raise ValueError("test_peak_rates_hz must be within the source ORN range")
@@ -261,9 +276,20 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
               "conditions": {}, "provenance": provenance, "workers": workers, "gpu_workers": gpu_workers}
     counter = multiprocessing.Value("i", 0)
     with ProcessPoolExecutor(max_workers=workers, initializer=_worker_init, initargs=(counter, gpu_workers)) as pool:
+        # Stage 0: the odor pulses (one bisection each) are computed once in the pool and handed to every job as a
+        # sparse (indices, per-bin float32) pair; the dense per-bin vectors of the serial script cost 4 GB per worker.
+        peaks = sorted(set([float(plan["peak_rate_hz"])] + phases))
+        series_futs = {(cue, pk): pool.submit(series_job, plan_path, cue, pk) for cue in ("A", "B") for pk in peaks}
+        series = {key: fut.result()[:2] for key, fut in series_futs.items()}
+        for cue in ("A", "B"):
+            record = series_futs[(cue, float(plan["peak_rate_hz"]))].result()[2]
+            write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
+        del series_futs
+        base_peak = float(plan["peak_rate_hz"])
         # Stage 1: baseline tests and every training arm are independent of each other.
-        base_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "baseline", cue, ph, None) for cue in cues for ph in phases}
-        train_futs = {name: pool.submit(train_job, plan_path, output, name) for name in names}
+        base_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "baseline", cue, ph, None, series[(cue, ph)]) for cue in cues for ph in phases}
+        train_futs = {name: pool.submit(train_job, plan_path, output, name, series[(arm["cue"], base_peak)])
+                      for name, arm in zip(names, plan["conditions"])}
         baseline = assemble({cue: [base_futs[(cue, ph)].result() for ph in phases] for cue in cues})
         result["baseline"] = baseline
         print(json.dumps({"phase": "baseline", "responses": responses_line(baseline),
@@ -272,8 +298,8 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
         test_futs, summaries = {}, {}
         for name, fut in train_futs.items():
             summaries[name] = fut.result()
-            test_futs[name] = {(cue, ph): pool.submit(test_job, plan_path, output, name, cue, ph, name) for cue in cues for ph in phases}
-        reset_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "weight-reset", cue, ph, None) for cue in cues for ph in phases}
+            test_futs[name] = {(cue, ph): pool.submit(test_job, plan_path, output, name, cue, ph, name, series[(cue, ph)]) for cue in cues for ph in phases}
+        reset_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "weight-reset", cue, ph, None, series[(cue, ph)]) for cue in cues for ph in phases}
         for name in names:
             summary = summaries[name]
             summary["tests"] = assemble({cue: [test_futs[name][(cue, ph)].result() for ph in phases] for cue in cues})
@@ -301,9 +327,13 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=int(os.environ.get("FLYBRAIN_WORKERS", "5")))
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("FLYBRAIN_WORKERS", "0")),
+                        help="0 (default): cpu_count - 2, capped by available memory over PER_WORKER_BYTES")
     parser.add_argument("--gpu-workers", type=int, default=int(os.environ.get("FLYBRAIN_GPU_WORKERS", "1")))
     args = parser.parse_args()
+    if args.workers < 1:
+        args.workers = default_workers(PER_WORKER_BYTES)
+    lower_process_priority()  # the pool's children inherit the priority class; _worker_init sets it again
     output = ROOT / "outputs/conditioning-probe-v2" / (datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8])
     print(json.dumps({"output": str(output), "workers": args.workers, "gpu_workers": args.gpu_workers}), flush=True)
     try:

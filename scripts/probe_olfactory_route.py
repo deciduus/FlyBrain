@@ -24,6 +24,7 @@ from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain,
 from flybrain.conditioning import step_with_current
 from flybrain.damped import Damping
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.shared_graph import load_shared_graph, lower_process_priority, make_brain
 from scripts.probe_cue_ignition import windows
 
 
@@ -262,12 +263,11 @@ def run(plan_path: Path, output: Path) -> dict:
     provenance = {str(path.relative_to(ROOT)): file_sha256(path) for path in provenance_paths}
     write_json(output / "provenance.json", provenance)
     NativeBrain = import_native_brain(source, dll)
-    brain = NativeBrain(graph)
-    ids = np.asarray(brain.ids)
-    n = int(brain.n)
-    superclass = np.asarray(brain.superclass).astype(str)
-    del brain
-    gc.collect()
+    lower_process_priority()
+    shared = load_shared_graph(graph)  # memory-mapped read-only arrays; every condition's brain is built from it
+    ids = np.asarray(shared.ids)
+    n = int(shared.n)
+    superclass = np.asarray(shared.superclass).astype(str)
     types, sides, classes = load_annotations(ROOT, ids)
     edge_rule = plan.get("edge_rule")
     zero_edges = np.zeros(0, dtype=np.int64)
@@ -280,7 +280,7 @@ def run(plan_path: Path, output: Path) -> dict:
     if edge_rule is not None:
         if edge_rule != "eln_to_pn_electrical":
             raise ValueError("edge_rule must be 'eln_to_pn_electrical'")
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         zero_edges = electrical_eln_to_pn_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
         if not len(zero_edges):
             raise ValueError("edge rule selected no edges")
@@ -289,35 +289,35 @@ def run(plan_path: Path, output: Path) -> dict:
     if gap_plan is not None:
         if not isinstance(gap_plan, dict) or plan.get("damping") is None:
             raise ValueError("gap_coupling requires a damping block and an object of coefficients")
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         gap_arrays = gap_junction_pairs(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, gap_plan)
     slow_plan = plan.get("slow_inhibition")
     slow_edges = np.zeros(0, dtype=np.int64)
     if slow_plan is not None:
         if not isinstance(slow_plan, dict) or plan.get("damping") is None:
             raise ValueError("slow_inhibition requires a damping block and an object with fraction and tau_ms")
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         slow_edges = slow_inhibition_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
     pn_eln_weight = plan.get("pn_to_eln_weight")
     pn_eln_edges = np.zeros(0, dtype=np.int64)
     if pn_eln_weight is not None:
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         pn_eln_edges = pn_to_eln_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
     audited = plan.get("audited_edges")
     audited_sets = {}
     if audited is not None:
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         audited_sets = audited_edge_sets(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, types)
     apl_zero = bool(plan.get("apl_fast_weight_zero", False))
     apl_edges = np.zeros(0, dtype=np.int64)
     if apl_zero:
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         sources_all = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
         apl_edges = np.flatnonzero((types == "APL")[sources_all])
     modulator_zero = bool(plan.get("modulator_fast_weight_zero", False))
     mod_edges = np.zeros(0, dtype=np.int64)
     if modulator_zero:
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         mod_edges = modulator_edges(ROOT, ids, graph_arrays["ptr"])
     eln_eln_weight = plan.get("eln_to_eln_weight")
     eln_eln_edges = np.zeros(0, dtype=np.int64)
@@ -325,7 +325,7 @@ def run(plan_path: Path, output: Path) -> dict:
         eln_eln_weight = float(eln_eln_weight)
         if not 0.0 <= eln_eln_weight < 100.0:
             raise ValueError("eln_to_eln_weight must be in [0, 100)")
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         eln_eln_edges = electrical_eln_to_eln_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
         if not len(eln_eln_edges):
             raise ValueError("eLN-to-eLN rule selected no edges")
@@ -364,7 +364,7 @@ def run(plan_path: Path, output: Path) -> dict:
         consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"]
         _, uncertain = transmitter_signs(consensus)
         _, _, classes_for_sign = load_annotations(ROOT, ids)
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         edge_sources = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
         flip_edges = np.flatnonzero((uncertain & (classes_for_sign == "ALLN"))[edge_sources])
         if not np.all(graph_arrays["weight"][flip_edges] > 0):
@@ -377,7 +377,7 @@ def run(plan_path: Path, output: Path) -> dict:
         nt_frame = feather.read_table(ROOT / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
         consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"]
         _, uncertain = transmitter_signs(consensus)
-        graph_arrays = np.load(graph)
+        graph_arrays = shared.arrays
         edge_sources = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
         flip_edges = np.flatnonzero(uncertain[edge_sources])
         if not np.all(graph_arrays["weight"][flip_edges] > 0):
@@ -412,8 +412,8 @@ def run(plan_path: Path, output: Path) -> dict:
               "pn_to_eln_weight": pn_eln_weight, "pn_to_eln_edges": int(len(pn_eln_edges)),
               "audited_edges": audited, "audited_edge_counts": {k: int(len(v)) for k, v in audited_sets.items()},
               "apl_fast_weight_zero": apl_zero, "apl_edges": int(len(apl_edges)),
-              "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
-              "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
+              "zeroed_weight_units": float(np.abs(shared.weight[zero_edges]).sum()) if len(zero_edges) else 0.0,
+              "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(shared.ptr))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
               "skipped_non_antennal_types": skipped if receptors is not None else [],
               "conditions": {}, "provenance": provenance}
@@ -433,7 +433,7 @@ def run(plan_path: Path, output: Path) -> dict:
                 float(plan["peak_rate_hz"]), float(dt), tail_ms=float(plan["poststimulus_ms"]))
             if len(series) != len(codes):
                 raise ValueError("pulse series length does not match the schedule")
-        model = NativeBrain(graph)
+        model = make_brain(NativeBrain, shared)
         if len(flip_edges):
             model.weight[flip_edges] *= np.float32(-1.0)
         if len(zero_edges):
@@ -444,7 +444,7 @@ def run(plan_path: Path, output: Path) -> dict:
         if len(mod_edges):
             model.weight[mod_edges] = np.float32(0.0)
         if plan.get("afferent_input_zero") is not None:
-            graph_arrays = np.load(graph)
+            graph_arrays = shared.arrays
             spec = plan["afferent_input_zero"]
             sel = np.isin(classes, list(spec.get('classes', [])))
             if spec.get('superclasses'):
@@ -481,7 +481,7 @@ def run(plan_path: Path, output: Path) -> dict:
             damping.set_graded_cells(cells, float(gp["rate_per_unit_per_ms"]))
         if damping is not None and plan.get("presynaptic_inhibition") is not None:
             ps = plan["presynaptic_inhibition"]
-            graph_arrays = np.load(graph)
+            graph_arrays = shared.arrays
             damping.set_presynaptic_inhibition(orn_outgoing_edges(ids, graph_arrays["ptr"], classes),
                                                np.flatnonzero(classes == "ALLN"), l_half_hz=float(ps["l_half_hz"]),
                                                f_min=float(ps.get("f_min", 0.25)), tau_rise_ms=float(ps.get("tau_rise_ms", 25.0)),
