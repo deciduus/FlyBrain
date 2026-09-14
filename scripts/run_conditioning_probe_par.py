@@ -59,9 +59,12 @@ def _teacher_mask(plan: dict, pulses, total_bins: int) -> "np.ndarray":
 def build_trials(plan: dict, arm: dict) -> list:
     """List of (teacher_mask, lead_bins, bins, odor_on) trials. Standard arms repeat one layout
     training_trials times (odor on). An arm with trial_sequence gets one entry per declared trial."""
-    lay = trial_layout(plan, arm); bins = lay["bins"]; lead_bins = lay["lead_bins"]
+    dt = plan["step_ms"]
+    bins = (plan["trial_lead_ms"] + plan["odor_onset_ms"] + plan["odor_duration_ms"] + plan["trial_tail_ms"]) // dt
+    lead_bins = plan["trial_lead_ms"] // dt
     seq = arm.get("trial_sequence")
     if seq is None:
+        lay = trial_layout(plan, arm)
         return [(lay["teacher"], lead_bins, bins, True) for _ in range(plan["training_trials"])]
     trials = []
     for entry in seq:
