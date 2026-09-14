@@ -104,7 +104,7 @@ their exclusion of any conditioning outcome are unchanged.
 ## Stage 2 declaration, September 13, 2026: adaptation constants from Seki et al. 2010
 
 Written before the evaluation run. Source: Seki, Rybak, Wicher, Sachse and
-Hansson 2010, J Neurophysiol 104:1007-1019, doi:10.1152/jn.00087.2010,
+Hansson 2010, J Neurophysiol 104:1007-1019, doi:10.1152/jn.00249.2010,
 Table 1 (user-supplied PDF, not committed). "Spike adaptation" is the number
 of spikes in the first 500 ms after the first spike divided by the number in
 the first 1,000 ms under constant current: 60.5 percent (Krasavietz class 1,
