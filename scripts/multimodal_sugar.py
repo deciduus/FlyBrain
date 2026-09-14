@@ -87,9 +87,26 @@ def main() -> int:
     ang = 0.5; sx, sy = SOURCE_DIST * np.cos(ang), SOURCE_DIST * np.sin(ang)
     fly = make_locomotion_fly(name="f", add_adhesion=True)
     world = FlatGroundWorld()
-    add_material(world.mjcf_root, name="sugar_amber", rgba=(1.0, 0.72, 0.24, 1.0), emission=0.4, specular=0.3, shininess=0.6)
-    world.mjcf_root.worldbody.add_geom(type=GEOM_TYPES["sphere"], name="sugar", material="sugar_amber",
-                                       pos=(sx, sy, 1.0), size=(2.0, 0, 0), contype=0, conaffinity=0)
+    # a realistic sugar crystal: small, white, geometric (a little cluster of angular grains on the floor)
+    add_material(world.mjcf_root, name="sugar_white", rgba=(0.96, 0.96, 0.98, 1.0), specular=0.55, shininess=0.85, reflectance=0.2)
+    def _euler_quat(a, b, c):
+        (ca, sa), (cb, sb), (cc, sc) = (np.cos(a / 2), np.sin(a / 2)), (np.cos(b / 2), np.sin(b / 2)), (np.cos(c / 2), np.sin(c / 2))
+        return (ca * cb * cc + sa * sb * sc, sa * cb * cc - ca * sb * sc,
+                ca * sb * cc + sa * cb * sc, ca * cb * sc - sa * sb * cc)
+    # a small pile of white sugar grains spread over a few mm, so the fly's feet land on it (like a real sugar patch)
+    _rng = np.random.default_rng(3)
+    grains = []
+    for i in range(14):
+        r = _rng.uniform(0, 3.2); th = _rng.uniform(0, 6.283)
+        s = float(_rng.uniform(0.35, 0.6))
+        grains.append((r * np.cos(th), r * np.sin(th), s, s * float(_rng.uniform(0.8, 1.2)), s * float(_rng.uniform(0.7, 1.1))))
+    for gi, (ox, oy, hx_, hy_, hz_) in enumerate(grains):
+        q = _euler_quat(*_rng.uniform(-0.6, 0.6, 3))
+        gm = world.mjcf_root.worldbody.add_geom(
+            type=GEOM_TYPES["box"], name=("sugar" if gi == 0 else f"sugar_grain{gi}"),
+            material="sugar_white", pos=(sx + ox, sy + oy, hz_), quat=q,
+            size=(hx_, hy_, hz_), contype=1, conaffinity=1)
+        world.ground_geoms.append(gm)  # so FlyGym makes tarsus<->sugar contact pairs (feet can touch it)
     world.add_fly(fly, [0, 0, 0.8], Rotation3D("quat", [1, 0, 0, 0]),
                   bodysegs_with_ground_contact=ContactBodiesPreset.TIBIA_TARSUS_ONLY,
                   add_ground_contact_sensors=False)
@@ -97,9 +114,32 @@ def main() -> int:
     reader = FastObservationReader(sim, fly)
     ctrl = FastHybridTurningController(timestep=sim.timestep, preprogrammed_steps=PreprogrammedSteps())
     ctrl.step(np.array([BASE_AMP, BASE_AMP]), *reader.read()); ctrl.reset(seed=0)
-    renderer = mujoco.Renderer(m, height=300, width=460)
+    # nicer look: crisp shadows, a warm dish floor, higher resolution, a lower cinematic camera
+    m.vis.quality.shadowsize = 8192
+    m.vis.map.shadowclip = 8.0
+    for gi in range(m.ngeom):
+        nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gi) or ""
+        if "floor" in nm or "ground" in nm or "plane" in nm:
+            m.geom_rgba[gi] = (0.83, 0.80, 0.72, 1.0)  # warm sand dish
+    renderer = mujoco.Renderer(m, height=480, width=720)
+    scene_opt = mujoco.MjvOption(); scene_opt.flags[mujoco.mjtVisFlag.mjVIS_TEXTURE] = 1
     cam = mujoco.MjvCamera(); mujoco.mjv_defaultCamera(cam)
-    cam.type = mujoco.mjtCamera.mjCAMERA_FREE; cam.distance = 13.0; cam.azimuth = 90.0; cam.elevation = -40.0
+    cam.type = mujoco.mjtCamera.mjCAMERA_FREE; cam.distance = 9.5; cam.azimuth = 105.0; cam.elevation = -22.0
+
+    sugar_gids, tarsus_gids = set(), set()
+    for gi in range(m.ngeom):
+        nm = (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gi) or "")
+        if nm.startswith("sugar"):
+            sugar_gids.add(gi)
+        if "tarsus" in nm:
+            tarsus_gids.add(gi)
+
+    def tarsus_touches_sugar():
+        for k in range(d.ncon):
+            c = d.contact[k]; g1, g2 = int(c.geom1), int(c.geom2)
+            if (g1 in sugar_gids and g2 in tarsus_gids) or (g2 in sugar_gids and g1 in tarsus_gids):
+                return True
+        return False
 
     body_steps = int(round(CONTROL_MS / 1000 / sim.timestep))
     bins = int(CONTROL_MS / BRAIN_BIN_MS)
@@ -120,9 +160,9 @@ def main() -> int:
             drive[pool] += np.float32(ODOR_DRIVE * np.exp(-(dd * dd) / (2 * ODOR_SCALE * ODOR_SCALE)))
         # SIGHT: the visible sugar drives the retina by its bearing
         drive += eye.neuron_current(n, (sx, sy, 1.0), pos, quat).astype(np.float32)
-        # TOUCH + TASTE on contact
-        tasting = dist < CONTACT_MM
-        if tasting:
+        # TOUCH + TASTE only on real physical contact between a tarsus and the sugar
+        contact = tarsus_touches_sugar()
+        if contact:
             drive[sugar] += np.float32(TASTE_CURRENT)
             drive[tactile] += np.float32(TOUCH_CURRENT)
         pl = pr = sug = tac = visL = visR = 0
@@ -132,13 +172,15 @@ def main() -> int:
             tac += int(counts[tactile].sum()); visL += int(counts[eye.left_nodes].sum()); visR += int(counts[eye.right_nodes].sum())
         smell_turn = (pl - pr) / (pl + pr + 1e-6)
         vis_turn = (visL - visR) / (visL + visR + 1e-6)
-        approach = float(np.clip(dist / APPROACH_MM, 0.25, 1.0))
-        turn = (TURN_GAIN * smell_turn + VIS_GAIN * vis_turn) * approach
+        # close in: within the commit radius, stop steering and drive straight onto the patch so the feet land on it
+        commit = dist < 5.0
+        approach = 0.7 if commit else float(np.clip(dist / APPROACH_MM, 0.35, 1.0))
+        turn = 0.0 if commit else (TURN_GAIN * smell_turn + VIS_GAIN * vis_turn)
         if visL + visR > 0:
             saw = True
-        if tasting and tac > 0:
+        if contact and tac > 0:
             touched = True
-        if tasting and sug > 0 and tasted_at is None:
+        if contact and sug > 0 and tasted_at is None:
             tasted_at = round(wnd * CONTROL_MS / 1000, 2)
         target = 0.0 if tasted_at is not None else BASE_AMP * approach
         drive_state = alpha_sat * drive_state + (1 - alpha_sat) * target
