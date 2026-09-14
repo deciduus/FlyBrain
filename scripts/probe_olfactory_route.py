@@ -464,6 +464,10 @@ def run(plan_path: Path, output: Path) -> dict:
             damping.set_slow_conductance(float(plan["slow_conductance_per_unit"]))
         if damping is not None and plan.get("slow_conductance_max") is not None:
             damping.set_slow_conductance_cap(float(plan["slow_conductance_max"]))
+        if damping is not None and plan.get("graded_cells") is not None:
+            gp = plan["graded_cells"]
+            cells = np.flatnonzero(np.isin(types, gp["types"]))
+            damping.set_graded_cells(cells, float(gp["rate_per_unit_per_ms"]))
         if damping is not None and plan.get("presynaptic_inhibition") is not None:
             ps = plan["presynaptic_inhibition"]
             graph_arrays = np.load(graph)

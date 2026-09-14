@@ -23,7 +23,10 @@
 //      G is capped at slow_conductance_max (measured resting tone);
 //   7. presynaptic inhibition of flagged (ORN) outgoing edges: a population
 //      trace L of flagged inhibitory-source (LN) spikes with a 25 ms rise and a
-//      slow decay scales delivered weight by f = f_min + (1-f_min)/(1+(L/L_half)^1.5).
+//      slow decay scales delivered weight by f = f_min + (1-f_min)/(1+(L/L_half)^1.5);
+//   8. graded (non-spiking) cells: never cross threshold; every tick their
+//      outgoing edges deliver weight * graded_rate * max(v - rest, 0) * dt, a
+//      continuous release proportional to depolarization (APL, Amin 2020).
 // With factor == 1 and b == 0 the kernel must reproduce the pinned kernel
 // exactly; that parity is tested on the full graph.
 #include <cmath>
@@ -38,11 +41,13 @@ extern "C" void neural_advance_damped(
  int ngap,const int32_t* gap_cells,const int64_t* gap_ptr,const int32_t* gap_post,const float* gap_coef,float* gap_current,
  const uint8_t* slow_flag,float slow_fraction,float tau_slow,float* g2,float v_floor,float slow_conductance,
  float slow_conductance_max,const uint8_t* presyn_edge,const uint8_t* ln_cell,float* ln_trace,
- float tau_rise,float tau_decay,float f_min,float l_half,float ln_count) {
+ float tau_rise,float tau_decay,float f_min,float l_half,float ln_count,
+ int ngraded,const int32_t* graded_cells,const uint8_t* graded_flag,float graded_rate) {
  const int delay=std::lround(1.8f/dt),rfc=std::lround(2.2f/dt),slots=delay+1;
  // adapt_b is the global increment; adapt_b_cell (may be null) overrides it per neuron.
  const bool adapting=(adapt_b!=0.f)||(adapt_b_cell!=nullptr),slow=slow_fraction>0.f,conductance=slow&&slow_conductance>0.f;
  const bool presyn=presyn_edge!=nullptr && ln_cell!=nullptr && l_half>0.f;
+ const bool graded=ngraded>0 && graded_flag!=nullptr;
  // ln_trace[0]: fast rising state, ln_trace[1]: slow population activity (Hz per LN cell), ln_trace[2]: current factor f.
  const float er=std::exp(-dt/tau_rise),ed=std::exp(-dt/tau_decay);
  float av[1024],ag[1024],aw[1024],as[1024];
@@ -105,15 +110,31 @@ extern "C" void neural_advance_damped(
      for(int64_t e=gap_ptr[q];e<gap_ptr[q+1];e++){const int j=gap_post[e];total+=gap_coef[e]*(v[j]-v[i]);}
      gap_current[i]=total;
    }
+   if(graded){
+     for(int q=0;q<ngraded;q++){
+       const int i=graded_cells[q];evolve(i,*clock,drive[i]+gap_current[i]);awaken(i);
+       const float depol=v[i]+52.f;if(depol<=0.f)continue;
+       const float r=graded_rate*depol*dt;
+       for(int64_t e=ptr[i];e<ptr[i+1];e++){
+         const int j=post[e];evolve(j,*clock,drive[j]+gap_current[j]);
+         if(refractory[j]==0){
+           const float wx=weight[e]*r;
+           if(slow && slow_flag[e]){g[j]+=wx*(1.f-slow_fraction);g2[j]+=wx*slow_fraction;}
+           else g[j]+=wx;
+           awaken(j);}
+       }
+     }
+   }
    int kept=0,original=*nactive;
    for(int k=0;k<original;k++){
      const int i=active[k];evolve(i,*clock,drive[i]+gap_current[i]);
-     if(refractory[i]==0 && v[i]>-45.f){queue[future*n+queue_count[future]++]=i;counts[i]++;}
+     const bool is_graded=graded && graded_flag[i];
+     if(!is_graded && refractory[i]==0 && v[i]>-45.f){queue[future*n+queue_count[future]++]=i;counts[i]++;}
      // The excitation bound is unchanged for uncoupled cells: depression only
      // lowers delivered weight and adaptation only lowers voltage. Coupled
      // cells never sleep; their current changes every tick.
      // g2 is inhibitory only (negative), so it never raises the excitation bound.
-     const bool can_fire=v[i]>-45.f || drive[i]>7.f || drive[i]+g[i]>7.f || gap_current[i]!=0.f || (conductance && g2[i]!=0.f);
+     const bool can_fire=is_graded || v[i]>-45.f || drive[i]>7.f || drive[i]+g[i]>7.f || gap_current[i]!=0.f || (conductance && g2[i]!=0.f);
      if(can_fire)active[kept++]=i;else flags[i]=0;
    }
    *nactive=kept;

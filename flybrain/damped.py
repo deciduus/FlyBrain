@@ -47,7 +47,8 @@ def load_kernel(binary: Path = KERNEL_BINARY) -> Any:
                                                   ctypes.c_void_p, ctypes.c_void_p,
                                                   ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_void_p, ctypes.c_float, ctypes.c_float,
                                                   ctypes.c_float, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                                                  ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float])
+                                                  ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+                                                  ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float])
     function.restype = None
     _library = function
     return function
@@ -92,7 +93,22 @@ class Damping:
         self.ln_cell = None
         self.ln_trace = np.zeros(3, dtype=np.float32)
         self.presyn = {"tau_rise_ms": 25.0, "tau_decay_ms": 1500.0, "f_min": 0.25, "l_half_hz": 0.0, "ln_count": 0.0}
+        self.graded_cells = np.zeros(0, dtype=np.int32)
+        self.graded_flag = np.zeros(n, dtype=np.uint8)
+        self.graded_rate = 0.0
         self.kernel = load_kernel()
+
+    def set_graded_cells(self, indices: np.ndarray, rate_per_unit_per_ms: float) -> dict[str, float]:
+        """Declare non-spiking cells whose outputs release continuously: weight * rate * (v - rest) per ms."""
+        cells = np.unique(np.asarray(indices, dtype=np.int64).ravel())
+        if len(cells) == 0 or cells.min() < 0 or cells.max() >= int(self.brain.n):
+            raise ValueError("graded cell indices must be valid and non-empty")
+        if isinstance(rate_per_unit_per_ms, bool) or not math.isfinite(rate_per_unit_per_ms) or not 0 < rate_per_unit_per_ms <= 10:
+            raise ValueError("rate_per_unit_per_ms must lie in (0, 10]")
+        self.graded_cells = np.ascontiguousarray(cells, dtype=np.int32)
+        self.graded_flag = np.zeros(int(self.brain.n), dtype=np.uint8); self.graded_flag[cells] = 1
+        self.graded_rate = float(rate_per_unit_per_ms)
+        return {"graded_cells": int(len(cells)), "graded_rate": self.graded_rate}
 
     def set_slow_conductance_cap(self, g_max: float) -> dict[str, float]:
         if isinstance(g_max, bool) or not math.isfinite(g_max) or g_max <= 0:
@@ -206,7 +222,8 @@ class Damping:
                 "slow_conductance": self.slow_conductance, "slow_conductance_max": self.slow_conductance_max,
                 "presyn": self.presyn_edge is not None, "presyn_l_half_hz": self.presyn["l_half_hz"],
                 "presyn_f_min": self.presyn["f_min"], "presyn_tau_rise_ms": self.presyn["tau_rise_ms"],
-                "presyn_tau_decay_ms": self.presyn["tau_decay_ms"]}
+                "presyn_tau_decay_ms": self.presyn["tau_decay_ms"],
+                "graded_cells": int(len(self.graded_cells)), "graded_rate": self.graded_rate}
 
     def step_with_current(self, external_current: np.ndarray, duration_ms: float = 5.0) -> tuple[np.ndarray, float]:
         brain = self.brain
@@ -238,7 +255,9 @@ class Damping:
                     None if self.presyn_edge is None else self.presyn_edge.ctypes.data,
                     None if self.ln_cell is None else self.ln_cell.ctypes.data, self.ln_trace.ctypes.data,
                     self.presyn["tau_rise_ms"], self.presyn["tau_decay_ms"], self.presyn["f_min"],
-                    self.presyn["l_half_hz"] if self.presyn_edge is not None else 0.0, self.presyn["ln_count"])
+                    self.presyn["l_half_hz"] if self.presyn_edge is not None else 0.0, self.presyn["ln_count"],
+                    int(len(self.graded_cells)), self.graded_cells.ctypes.data if len(self.graded_cells) else None,
+                    self.graded_flag.ctypes.data if len(self.graded_cells) else None, self.graded_rate)
         wall = time.perf_counter() - started
         brain.cursor = int(clock[0])
         brain.total_spikes += int(brain.counts.sum(dtype=np.int64))

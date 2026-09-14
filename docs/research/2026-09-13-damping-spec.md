@@ -226,3 +226,17 @@ set so that the measured odor-evoked LN population peak of about 25 Hz
 yields the measured 30 to 40 percent transmission. Per-glomerulus
 saturation (Root 2008) is not yet modeled. With the factor absent the kernel
 is unchanged (parity test).
+
+## Graded APL declaration, September 14, 2026
+
+Written before the calibration sweep. APL is non-spiking with graded,
+localized inhibition (Amin et al. 2020, doi:10.7554/eLife.56954). Declared
+model: APL never crosses threshold; every 0.1 ms tick each of its outgoing
+edges delivers weight times rate times max(v - rest, 0), with rate the one
+undetermined scale (release per unit depolarization per ms). Calibration
+targets, both physiological and neither a learning outcome: Kenyon cell
+responders 5 to 10 percent per odor (Lin 2014, Honegger 2011) and
+MBON-gamma1pedc resting rate 5 to 10 Hz (Hige 2015), with Kenyon cell rest
+near 0 as a check. Sweep rates 0.002 to 0.05 on the calibrated lobe
+(`olfactory-route-rest-lnprior` with APL graded); the value meeting both
+targets, or the nearest, becomes the declared scale.

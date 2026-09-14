@@ -63,7 +63,7 @@ _DAMPING_GAP_ARRAYS = {"gap_cells": np.int32, "gap_ptr": np.int64, "gap_post": n
 _DAMPING_PARAMETERS = {"depress_factor", "tau_rec_ms", "adapt_b", "tau_adapt_ms", "gap_coupled_cells", "gap_edges",
                        "slow_edges", "slow_fraction", "tau_slow_ms", "adapt_per_cell", "v_floor", "slow_conductance",
                        "slow_conductance_max", "presyn", "presyn_l_half_hz", "presyn_f_min", "presyn_tau_rise_ms",
-                       "presyn_tau_decay_ms"}
+                       "presyn_tau_decay_ms", "graded_cells", "graded_rate"}
 _CONTROLLER_STATE = {"phases": np.float64, "magnitudes": np.float64, "retraction": np.float64,
                      "stumbling": np.float64, "persistence": np.int64}
 _CONTROLLER_FIXED = ("base_freqs", "coupling_weights", "phase_biases", "convergence_coefs",
@@ -157,6 +157,7 @@ def _capture_damping(damping: Any, brain: Any, kernel_binary: str | os.PathLike[
         if value.dtype != dtype or value.ndim != 1:
             raise ValueError(f"damping.{name} has an unexpected dtype or shape")
         arrays[f"damping.{name}"] = np.ascontiguousarray(value).copy()
+    arrays["damping.graded_cells"] = np.ascontiguousarray(damping.graded_cells, dtype=np.int32).copy()
     arrays["damping.ln_trace"] = np.ascontiguousarray(damping.ln_trace, dtype=np.float32).copy()
     arrays["damping.presyn_edge"] = (np.zeros(0, dtype=np.uint8) if damping.presyn_edge is None else damping.presyn_edge.copy())
     arrays["damping.ln_cell"] = (np.zeros(0, dtype=np.uint8) if damping.ln_cell is None else damping.ln_cell.copy())
@@ -182,7 +183,7 @@ def _validate_damping_arrays(arrays: dict[str, np.ndarray], metadata: dict[str, 
                 raise ValueError(f"damping parameter {name} must be boolean")
             continue
         _finite_scalar(value, f"damping parameter {name}")
-    for name in ("damping.ln_trace", "damping.presyn_edge", "damping.ln_cell"):
+    for name in ("damping.ln_trace", "damping.presyn_edge", "damping.ln_cell", "damping.graded_cells"):
         if arrays.get(name) is None or arrays[name].ndim != 1:
             raise ValueError(f"damping array {name} is missing or malformed")
     per_cell = arrays.get("damping.adapt_b_cell")
@@ -755,6 +756,9 @@ def load_organism_checkpoint(
             damping.slow_conductance = float(sections["damping"]["parameters"]["slow_conductance"])
             damping.slow_conductance_max = float(sections["damping"]["parameters"]["slow_conductance_max"])
             damping.ln_trace = np.ascontiguousarray(arrays["damping.ln_trace"]).copy()
+            gc_ = np.ascontiguousarray(arrays["damping.graded_cells"], dtype=np.int32)
+            if len(gc_):
+                damping.set_graded_cells(gc_, float(sections["damping"]["parameters"]["graded_rate"]))
             if sections["damping"]["parameters"]["presyn"]:
                 damping.presyn_edge = np.ascontiguousarray(arrays["damping.presyn_edge"]).copy()
                 damping.ln_cell = np.ascontiguousarray(arrays["damping.ln_cell"]).copy()
