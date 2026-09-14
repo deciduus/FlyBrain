@@ -1,0 +1,164 @@
+{
+  "schema": "flybrain.odor_conditioning_probe.v1",
+  "brain_configuration": "benchmarks/olfactory-route-rest-final.json",
+  "circuit_run": "outputs/conditioning-circuit/20260913T085447619968Z-ee317956",
+  "mbon_id": 11402,
+  "teacher_id": 11327,
+  "side": "R",
+  "cue_rule": "Right hemisphere. On the final uniform-ORN-PN lobe the LEFT MBON11 lost its odor response (v13: baseline ~0) while the RIGHT MBON11 responds to every cue and rests at 7.4 Hz (measured MBON-gamma1pedc rest 5 to 10 Hz, Hige 2015). Cues are the two ORN types with the largest right-MBON11 odor response among glomeruli that rest below 1 Hz (6.19 screen: VA6 R22, D R16; both cue glomeruli rest at 0 Hz). A=ORN_VA6, B=ORN_D.",
+  "cue_a": "ORN_VA6",
+  "cue_b": "ORN_D",
+  "step_ms": 5,
+  "odor_onset_ms": 500,
+  "odor_duration_ms": 1000,
+  "trial_tail_ms": 1500,
+  "peak_rate_hz": 68.0,
+  "teacher_current": 30.0,
+  "teacher_pulse_ms": 20,
+  "training_trials": 3,
+  "eta": 0.003,
+  "minimum_fraction": 0.1,
+  "eligibility_tau_ms": 500.0,
+  "conditions": [
+    {
+      "name": "forward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "frozen",
+      "learning": false,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "backward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -1200,
+          100
+        ],
+        [
+          -1080,
+          100
+        ],
+        [
+          -960,
+          100
+        ],
+        [
+          -840,
+          100
+        ],
+        [
+          -720,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "unpaired",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -6600,
+          100
+        ],
+        [
+          -6480,
+          100
+        ],
+        [
+          -6360,
+          100
+        ],
+        [
+          -6240,
+          100
+        ],
+        [
+          -6120,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "no_teacher_current",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": []
+    }
+  ],
+  "trial_lead_ms": 11000,
+  "test_cues": [
+    "A",
+    "B"
+  ],
+  "response_window": "MBON11 L spikes from odor onset to 200 ms after odor offset",
+  "reset_policy": "Fresh NativeBrain, fresh damping state and fresh transduction state for every training arm and every cue test. Tests import only the saved plastic weights, clear eligibility traces and disable learning.",
+  "boundary": "Cues are measured-transduction odor pulses from flybrain.odor_world, not odorants; the teacher is a synthetic current in the candidate dopamine neuron. The rule receives only observed spike counts. The brain configuration is the declared calibration comparator, not a validated fly. Three trials per arm, no parameter search. Rule 3: measured event rule; per (KC, teacher event) pairing the weight is multiplied by (1 + Handler change(ISI))^(1/5), one credit per pairing, fractions clamped to [0.1, 2.0]. Readout: five declared onset phases per cue, mean and SD. Cue pair re-declared on the current lobe because v6 cue A (ORN_DM5) drove no MBON11_L spikes and could not be depressed. Brain: the calibrated resting lobe with graded APL and afferent inputs removed from the spiking of every sensory neuron (rest-final (uniform ORN-to-PN 6.19)); v8's tonic subtraction is not used (teacher_tonic_hz 0). Spontaneous ORN drive is present throughout training and tests.",
+  "rule": "measured_event",
+  "rule_spec": "docs/research/2026-09-13-timing-rule-spec.md (Rule 3) and docs/research/2026-09-14-dan-dose-plasticity.md",
+  "predictions_before_run": [
+    "forward pairing depresses cue A's right-MBON11 odor response beyond twice baseline SD; cue B within noise",
+    "backward potentiates cue A; unpaired and no-teacher within noise (KCs silent at rest, 0.13 Hz max); frozen equals baseline"
+  ],
+  "test_peak_rates_hz": [
+    64.0,
+    66.0,
+    68.0,
+    70.0,
+    72.0
+  ],
+  "teacher_protocol": "Handler 2019 explant DAN activation: five 100 ms pulses with 20 ms gaps (about 600 ms), here as current 30 in left PPL101 (isolated-cell rate about 133 Hz). Forward: DAN onset at odor onset (ISI 0, strongest measured depression). Backward: DAN onset 1.2 s before odor onset (strongest measured potentiation). Unpaired: DAN block ending 6 s before odor onset (measured null). Trial lead 11 s: in v11 (lead 7 s) the unpaired block sat 2.5 to 3.5 s after the previous trial's odor, which the measured kernel scores as a forward pairing (change -0.45), and it depressed cue A. With 11 s the unpaired block is 6.4 s after the previous odor's offset, outside the 6 s kernel window.",
+  "readout": "Five declared odor peak rates (64 to 72 Hz) per cue on fresh brains; mean and SD. Onset-phase repeats were void: a silent fresh brain is shift-invariant (run 3).",
+  "event_threshold": 5.0,
+  "event_threshold_basis": "Right PPL101 resting sliding-100ms maximum is 5 spikes on the final lobe (outputs/long-rest/20260914T171910709550Z-e0c8484e: PPL101_R rate 5.8 Hz, sliding max 5). Threshold = 5.",
+  "side_basis": "Teacher = right PPL101 (bodyId 11327), readout = right MBON11 (bodyId 11402). Eligible KC-to-MBON edges for 11402 are already in the circuit_run set (target_ids 10704 and 11402)."
+}
