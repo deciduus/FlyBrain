@@ -157,7 +157,7 @@ def main() -> int:
     hi_clip = WEIGHT_CLIP * np.abs(base_w) + 1e-3
 
     def run_episode(ep, explore, learn, render_this):
-        nonlocal baseline
+        nonlocal baseline, elig
         d.qpos[:] = home_qpos; d.qvel[:] = home_qvel; mujoco.mj_forward(m, d)
         noise = np.zeros(len(motor)); elig[:] = 0.0
         x_start = float(d.qpos[0]); prev_x = x_start; reward = 0.0
