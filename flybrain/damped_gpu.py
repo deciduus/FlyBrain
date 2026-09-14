@@ -26,6 +26,9 @@ from flybrain.damped import Damping, ROOT
 
 KERNEL_CL = ROOT / "flybrain/native/kernel_damped.cl"
 BUILD_OPTIONS = ["-cl-std=CL2.0", "-cl-fp32-correctly-rounded-divide-sqrt"]
+import os
+if os.environ.get("FLYBRAIN_GPU_PROFILE"):
+    BUILD_OPTIONS = BUILD_OPTIONS + ["-DPROFILE"]
 WORK_GROUP = 256
 MAX_GRADED = 16
 TABLE_FLOATS = 4098
@@ -44,7 +47,8 @@ PARAMS_DTYPE = np.dtype([
 assert PARAMS_DTYPE.itemsize == 152
 
 STATE_NAMES = ("v", "g", "g2", "refractory", "last", "adapt", "resource", "resource_time", "gap_current",
-               "flags", "active", "nactive", "queue", "queue_count", "ln_trace", "clock", "drive")
+               "flags", "active", "nactive", "queue", "queue_count", "ln_trace", "clock", "drive",
+               "clist", "ccount", "cflag")
 
 _programs: dict[str, Any] = {}
 _ucrt_powf: Any = None
@@ -228,6 +232,13 @@ class DampingGPU(Damping):
         self._buf("gap_ptr", self.gap_ptr)
         self._buf("gap_post", self.gap_post)
         self._buf("gap_coef", self.gap_coef)
+        gap_degree = np.diff(self.gap_ptr)
+        order = np.argsort(-gap_degree, kind="stable").astype(np.int32)  # balanced lane assignment for the fma chains
+        for row in range(1, (len(order) + WORK_GROUP - 1) // WORK_GROUP, 2):
+            order[row * WORK_GROUP:(row + 1) * WORK_GROUP] = order[row * WORK_GROUP:(row + 1) * WORK_GROUP][::-1]
+        self._buf("gap_order", order)
+        self._buf("gap_cell_of_edge", np.repeat(self.gap_cells, gap_degree).astype(np.int32))
+        self._scratch("gap_x", 4 * len(self.gap_post))
         self._buf("slow_flag", self.slow_flag)
         self._buf("presyn_edge", self.presyn_edge if self.presyn_edge is not None else np.zeros(1, dtype=np.uint8))
         self._buf("ln_cell", self.ln_cell if self.ln_cell is not None else np.zeros(1, dtype=np.uint8))
@@ -248,12 +259,22 @@ class DampingGPU(Damping):
         self._buf("drive", self._drive_host)
         self._buf("counts", np.zeros(n, dtype=np.int32))
         # scratch
-        self._scratch("akey", 8 * n); self._scratch("dcount", 4 * n); self._scratch("dstart", 4 * n); self._scratch("dfill", 4 * n)
-        for name, size in (("touched", 4), ("del_j", 4), ("del_w", 4), ("del_s", 1), ("del_e", 8), ("del_q", 4), ("bucket_f", 4), ("bucket_w", 4), ("bucket_s", 1)):
+        self._scratch("akey", 8 * n)
+        head = cl.Buffer(self.ctx, cl.mem_flags.READ_WRITE, size=4 * n)
+        cl.enqueue_fill_buffer(self.queue, head, np.int32(-1), 0, 4 * n)
+        self._buffers["head"] = head
+        for name, size in (("touched", 4), ("del_j", 4), ("del_w", 4), ("del_s", 1), ("del_e", 8), ("del_q", 4), ("nxt", 4)):
             self._scratch(name, size * self.dmax)
+        conductance = self.slow_fraction > 0.0 and self.slow_conductance > 0.0
+        clist = np.flatnonzero(self.g2 != 0).astype(np.int32) if conductance else np.zeros(0, dtype=np.int32)
+        cflag = np.zeros(n, dtype=np.uint8); cflag[clist] = 1
+        self._buf("clist", np.concatenate((clist, np.zeros(n - len(clist), dtype=np.int32))))
+        self._buf("ccount", np.asarray([len(clist)], dtype=np.int32))
+        self._buf("cflag", cflag)
         self._scratch("qoff", 8 * (n + 1)); self._scratch("xq", 4 * n)
         self._scratch("changed", 4 * n); self._scratch("changed_drive", 4 * n)
         self._scratch("status", 4)
+        self._scratch("prof", 8 * 32)
         self._scratch("trace_log", 8 * 64); self._scratch("f_override", 4 * 64)
         self._trace_capacity = 64
         # tables (musl expf on the device, same expressions as the CPU)
@@ -325,11 +346,13 @@ class DampingGPU(Damping):
             b["changed"], b["changed_drive"], b["queue"], b["queue_count"], b["clock"], b["counts"],
             b["active"], b["flags"], b["nactive"], b["last"], b["resource"], b["resource_time"], b["adapt"], b["adapt_b_cell"],
             b["gap_cells"], b["gap_ptr"], b["gap_post"], b["gap_coef"], b["gap_current"],
+            b["gap_order"], b["gap_cell_of_edge"], b["gap_x"],
             b["slow_flag"], b["g2"], b["presyn_edge"], b["ln_cell"], b["ln_trace"],
             b["graded_cells"], b["graded_flag"], b["graded_off"], b["tables"],
-            b["akey"], b["dcount"], b["dstart"], b["dfill"], b["touched"],
-            b["del_j"], b["del_w"], b["del_s"], b["del_e"], b["del_q"], b["bucket_f"], b["bucket_w"], b["bucket_s"],
-            b["qoff"], b["xq"], b["trace_log"], b["f_override"], b["status"])
+            b["akey"], b["head"], b["nxt"], b["touched"],
+            b["del_j"], b["del_w"], b["del_s"], b["del_e"], b["del_q"],
+            b["clist"], b["ccount"], b["cflag"],
+            b["qoff"], b["xq"], b["trace_log"], b["f_override"], b["status"], b["prof"])
         counts = np.zeros(n, dtype=np.int32)
         status = np.zeros(1, dtype=np.int32)
         trace = np.zeros(2 * steps, dtype=np.float32)

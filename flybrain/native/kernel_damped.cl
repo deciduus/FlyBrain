@@ -91,39 +91,49 @@ __kernel void probe_expf(__global const float* x, __global float* y, int count) 
   if (gid < count) y[gid] = expf_musl(x[gid]);
 }
 
-typedef struct {
-  __global float* v; __global float* g; __global short* refractory; __global long* last; __global float* adapt;
-  __global float* g2; __local const float* av; __local const float* ag; __local const float* aw; __local const float* as;
-} State;
+// ---- per-cell state in registers: loads are issued together, the arithmetic runs on the copy, stores follow.
+typedef struct { float v, g, adapt, g2; int refr; } Cell;
+typedef struct { __local const float* av; __local const float* ag; __local const float* aw; __local const float* as; } Tables;
 
-// Exact port of the CPU lambda `evolve`, fusion sites included. `d` is the tick
-// distance already claimed by the caller (see evolve_unique / evolve_shared).
-inline void evolve_body(const Params* P, const State* S, int i, long now, float current, long d) {
-  const int r = S->refractory[i];
+#define GPTR(T, name) __global T* restrict name
+#define CELL_ARRAYS GPTR(float, v), GPTR(float, g), GPTR(short, refractory), GPTR(float, adapt), GPTR(float, g2)
+#define CELL_ARGS v, g, refractory, adapt, g2
+
+inline Cell load_cell(const Params* P, int i, CELL_ARRAYS) {
+  Cell c; c.v = v[i]; c.g = g[i]; c.refr = refractory[i]; c.adapt = P->adapting ? adapt[i] : 0.f; c.g2 = P->slow ? g2[i] : 0.f; return c;
+}
+
+inline void store_cell(const Params* P, int i, const Cell* c, CELL_ARRAYS) {
+  v[i] = c->v; g[i] = c->g; refractory[i] = (short)c->refr; if (P->adapting) adapt[i] = c->adapt; if (P->slow) g2[i] = c->g2;
+}
+
+// Exact port of the CPU lambda `evolve` (d > 0 already established by the caller), fusion sites included.
+inline void evolve_cell(const Params* P, const Tables* T, Cell* S, float current, long d) {
+  const int r = S->refr;
   const int frozen = r > 0 ? r - 1 : 0;
   const int skip = (int)(d < (long)frozen ? d : (long)frozen);
-  S->refractory[i] = (short)(d >= (long)r ? 0 : r - (int)d); d -= skip;
+  S->refr = d >= (long)r ? 0 : r - (int)d; d -= skip;
   if (d > 0) {
     const float dtneg = -P->dt;
-    const float a = d < 1024 ? S->av[d] : expf_musl(dtneg * (float)d / 20.f);
-    const float b = d < 1024 ? S->ag[d] : expf_musl(dtneg * (float)d / 5.f);
-    const float vi = S->v[i];
+    const float a = d < 1024 ? T->av[d] : expf_musl(dtneg * (float)d / 20.f);
+    const float b = d < 1024 ? T->ag[d] : expf_musl(dtneg * (float)d / 5.f);
+    const float vi = S->v;
     float next = fma(vi + 52.f, a, -52.f);
     next = fma(current, 1.f - a, next);
-    next = next + ((a - b) * S->g[i]) / 3.f;
+    next = next + ((a - b) * S->g) / 3.f;
     if (P->adapting) {
-      const float w = d < 1024 ? S->aw[d] : expf_musl(dtneg * (float)d / P->tau_adapt);
-      const float ad = S->adapt[i];
+      const float w = d < 1024 ? T->aw[d] : expf_musl(dtneg * (float)d / P->tau_adapt);
+      const float ad = S->adapt;
       next = fma(-(a - w), ad * P->cw, next);
-      S->adapt[i] = w * ad;
+      S->adapt = w * ad;
     }
     if (P->slow && !P->conductance) {
-      const float s2 = d < 1024 ? S->as[d] : expf_musl(dtneg * (float)d / P->tau_slow);
-      const float g2i = S->g2[i];
+      const float s2 = d < 1024 ? T->as[d] : expf_musl(dtneg * (float)d / P->tau_slow);
+      const float g2i = S->g2;
       next = fma(g2i * P->cs, a - s2, next);
-      S->g2[i] = s2 * g2i;
-    } else if (P->conductance && S->g2[i] != 0.f) {
-      const float g2i = S->g2[i];
+      S->g2 = s2 * g2i;
+    } else if (P->conductance && S->g2 != 0.f) {
+      const float g2i = S->g2;
       float G = (-g2i) * P->slow_conductance;
       if (P->slow_conductance_max > 0.f && G > P->slow_conductance_max) G = P->slow_conductance_max;
       const float E = P->v_floor;
@@ -134,32 +144,30 @@ inline void evolve_body(const Params* P, const State* S, int i, long now, float 
       base = fma(current, 1.f - a, base);
       const float t = vinf + (next - base);
       next = fma(vi - vinf, ac, t);
-      const float s2 = d < 1024 ? S->as[d] : expf_musl(dtneg * (float)d / P->tau_slow);
-      S->g2[i] = g2i * s2;
+      const float s2 = d < 1024 ? T->as[d] : expf_musl(dtneg * (float)d / P->tau_slow);
+      S->g2 = g2i * s2;
     }
     next = fmax(P->v_floor, next);
-    S->v[i] = next; S->g[i] = b * S->g[i];
+    S->v = next; S->g = b * S->g;
   }
 }
 
-// For phases whose neuron indices are unique within the phase (no lane races).
-inline void evolve(const Params* P, const State* S, int i, long now, float current) {
-  const long d = now - S->last[i]; if (d <= 0) return;
-  evolve_body(P, S, i, now, current, d);
-  S->last[i] = now;
+// Phases whose neuron indices are unique within the phase (no lane races).
+inline void evolve(const Params* P, const Tables* T, int i, long now, float current, GPTR(long, last), CELL_ARRAYS) {
+  const long d = now - last[i]; if (d <= 0) return;
+  Cell c = load_cell(P, i, CELL_ARGS); evolve_cell(P, T, &c, current, d); store_cell(P, i, &c, CELL_ARGS);
+  last[i] = now;
 }
 
-// For phases where several lanes may touch the same neuron (delivery targets):
-// the lane that claims `last` evolves it; the others see d <= 0. The CPU calls
-// evolve repeatedly with the same `now`, which is a no-op after the first call,
-// so one evolution per neuron per tick is the same arithmetic.
-inline void evolve_shared(const Params* P, const State* S, int i, long now, float current) {
-  const long old = atom_max(&S->last[i], now);
-  const long d = now - old; if (d <= 0) return;
-  evolve_body(P, S, i, now, current, d);
+// Phases where several lanes may touch the same neuron (delivery targets): the lane that
+// claims `last` evolves it; the others see d <= 0. The CPU calls evolve repeatedly with the
+// same `now`, a no-op after the first call, so one evolution per neuron per tick is identical.
+inline void evolve_shared(const Params* P, const Tables* T, int i, long now, float current, GPTR(long, last), CELL_ARRAYS) {
+  const long d = now - atom_max(&last[i], now); if (d <= 0) return;
+  Cell c = load_cell(P, i, CELL_ARGS); evolve_cell(P, T, &c, current, d); store_cell(P, i, &c, CELL_ARGS);
 }
 
-inline float recovered(const Params* P, __global float* resource, __global long* resource_time, int i, long now) {
+inline float recovered(const Params* P, GPTR(float, resource), GPTR(long, resource_time), int i, long now) {
   const long d = now - resource_time[i];
   if (d > 0) {
     const float e = expf_musl(((float)d * (-P->dt)) / P->tau_rec);
@@ -169,89 +177,73 @@ inline float recovered(const Params* P, __global float* resource, __global long*
   return resource[i];
 }
 
+#ifdef PROFILE
+#define PROF(k) if (lid == 0) { const ulong now_ = __builtin_amdgcn_s_sendmsg_rtnl(0x83); prof[k] += now_ - l_prev; l_prev = now_; }
+#else
+#define PROF(k)
+#endif
 #define KEY(epoch, pos) ((((ulong)(epoch)) << 32) | (0xFFFFFFFFul - (ulong)(pos)))
 #define BARRIER barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
+#define ITEMS 8
+#define LIST_MAX 64
+#define QOFF_LOCAL 2048
 
-// Deliveries del_[0, D) (flat CPU order) are bucketed per target and applied in that order.
-// Requires touched[0, ntouched) and dcount[] filled by the caller; resets dcount/dfill.
-inline void apply_deliveries(const Params* P, int lid, int D, __local int* l_ntouched, __local int* l_carry,
-                             __global int* touched, __global int* dcount, __global int* dstart, __global int* dfill,
-                             __global const int* del_j, __global const float* del_w, __global const uchar* del_s,
-                             __global int* bucket_f, __global float* bucket_w, __global uchar* bucket_s,
-                             __global float* g, __global float* g2) {
-  if (lid == 0) *l_carry = 0;
-  barrier(CLK_LOCAL_MEM_FENCE);
-  const int nt = *l_ntouched;
-  for (int base = 0; base < nt; base += W) {
-    const int k = base + lid; int cnt = 0; int j = -1;
-    if (k < nt) { j = touched[k]; cnt = dcount[j]; }
-    const int pos = work_group_scan_exclusive_add(cnt);
-    if (j >= 0) dstart[j] = *l_carry + pos;
-    BARRIER;
-    if (lid == W - 1) *l_carry += pos + cnt;
-    barrier(CLK_LOCAL_MEM_FENCE);
-  }
-  for (int f = lid; f < D; f += W) {
-    const int j = del_j[f];
-    if (j >= 0) { const int p = atomic_inc(&dfill[j]); const int b = dstart[j] + p; bucket_f[b] = f; bucket_w[b] = del_w[f]; bucket_s[b] = del_s[f]; }
-  }
-  BARRIER;
-  for (int k = lid; k < nt; k += W) {
-    const int j = touched[k]; const int cnt = dcount[j]; const int s0 = dstart[j];
-    for (int a = 1; a < cnt; a++) {  // insertion sort by flat index
-      const int fk = bucket_f[s0 + a]; const float wk = bucket_w[s0 + a]; const uchar sk = bucket_s[s0 + a]; int b = a - 1;
-      while (b >= 0 && bucket_f[s0 + b] > fk) { bucket_f[s0 + b + 1] = bucket_f[s0 + b]; bucket_w[s0 + b + 1] = bucket_w[s0 + b]; bucket_s[s0 + b + 1] = bucket_s[s0 + b]; b--; }
-      bucket_f[s0 + b + 1] = fk; bucket_w[s0 + b + 1] = wk; bucket_s[s0 + b + 1] = sk;
-    }
-    float gj = g[j], g2j = g2[j];
-    for (int a = 0; a < cnt; a++) {
-      const float wx = bucket_w[s0 + a];
-      if (bucket_s[s0 + a]) { gj = fma(wx, P->one_minus_sf, gj); g2j = fma(wx, P->slow_fraction, g2j); }
-      else gj = wx + gj;
-    }
-    g[j] = gj; g2[j] = g2j; dcount[j] = 0; dfill[j] = 0;
-  }
-  BARRIER;
+// One delivery (weight wx on a slow-flagged or fast edge) applied to a target, exactly as the CPU does it.
+inline void deliver(const Params* P, GPTR(float, g), GPTR(float, g2), int j, float wx, uchar s) {
+  if (s) { g[j] = fma(wx, P->one_minus_sf, g[j]); g2[j] = fma(wx, P->slow_fraction, g2[j]); }
+  else g[j] = wx + g[j];
+}
+
+// A cell whose slow variable just left zero joins the conductance list (evolved every tick, T2).
+inline void note_conductance(const Params* P, GPTR(const float, g2), GPTR(uchar, cflag), GPTR(int, clist),
+                             __local int* ccount, int j, float g2_before) {
+  if (P->conductance && g2_before == 0.f && g2[j] != 0.f && cflag[j] == 0) { cflag[j] = 1; clist[atomic_inc(ccount)] = j; }
 }
 
 __kernel __attribute__((reqd_work_group_size(W, 1, 1)))
-void advance_bin(__global const Params* Pp,
-  __global const long* ptr, __global const int* post, __global const float* weight,
-  __global float* v, __global float* g, __global short* refractory, __global float* drive,
-  __global const int* changed, __global const float* changed_drive,
-  __global int* queue, __global int* queue_count, __global long* clock_g, __global int* counts,
-  __global int* active, __global uchar* flags, __global int* nactive_g, __global long* last,
-  __global float* resource, __global long* resource_time, __global float* adapt, __global const float* adapt_b_cell,
-  __global const int* gap_cells, __global const long* gap_ptr, __global const int* gap_post, __global const float* gap_coef, __global float* gap_current,
-  __global const uchar* slow_flag, __global float* g2, __global const uchar* presyn_edge, __global const uchar* ln_cell, __global float* ln_trace,
-  __global const int* graded_cells, __global const uchar* graded_flag, __global const long* graded_off,
-  __global const float* tables,
-  __global ulong* akey, __global int* dcount, __global int* dstart, __global int* dfill, __global int* touched,
-  __global int* del_j, __global float* del_w, __global uchar* del_s, __global long* del_e, __global int* del_q,
-  __global int* bucket_f, __global float* bucket_w, __global uchar* bucket_s,
-  __global long* qoff, __global float* xq, __global float* trace_log, __global const float* f_override, __global int* status)
+void advance_bin(__global const Params* restrict Pp,
+  GPTR(const long, ptr), GPTR(const int, post), GPTR(const float, weight),
+  GPTR(float, v), GPTR(float, g), GPTR(short, refractory), GPTR(float, drive),
+  GPTR(const int, changed), GPTR(const float, changed_drive),
+  GPTR(int, queue), GPTR(int, queue_count), GPTR(long, clock_g), GPTR(int, counts),
+  GPTR(int, active), GPTR(uchar, flags), GPTR(int, nactive_g), GPTR(long, last),
+  GPTR(float, resource), GPTR(long, resource_time), GPTR(float, adapt), GPTR(const float, adapt_b_cell),
+  GPTR(const int, gap_cells), GPTR(const long, gap_ptr), GPTR(const int, gap_post), GPTR(const float, gap_coef), GPTR(float, gap_current),
+  GPTR(const int, gap_order), GPTR(const int, gap_cell_of_edge), GPTR(float, gap_x),
+  GPTR(const uchar, slow_flag), GPTR(float, g2), GPTR(const uchar, presyn_edge), GPTR(const uchar, ln_cell), GPTR(float, ln_trace),
+  GPTR(const int, graded_cells), GPTR(const uchar, graded_flag), GPTR(const long, graded_off),
+  GPTR(const float, tables),
+  GPTR(ulong, akey), GPTR(int, head), GPTR(int, nxt), GPTR(int, touched),
+  GPTR(int, del_j), GPTR(float, del_w), GPTR(uchar, del_s), GPTR(long, del_e), GPTR(int, del_q),
+  GPTR(int, clist), GPTR(int, ccount), GPTR(uchar, cflag),
+  GPTR(long, qoff), GPTR(float, xq), GPTR(float, trace_log), GPTR(const float, f_override), GPTR(int, status), GPTR(ulong, prof))
 {
   const int lid = get_local_id(0);
   __local float l_tables[4096];
-  __local int l_nactive, l_carry, l_qc, l_ntouched, l_D, l_status;
+  __local int l_qoff[QOFF_LOCAL];  // offsets fit in int (D <= dmax)
+  __local int l_nactive, l_carry, l_qc, l_ntouched, l_D, l_status, l_ccount;
   __local long l_qtotal;
   __local float l_ln_f;
   __local int l_gr_on[MAXGRADED]; __local float l_gr_r[MAXGRADED]; __local long l_goff[MAXGRADED + 1];
   const Params P = *Pp;
   const int n = P.n;
+  const int ngap_edges = P.ngap > 0 ? (int)gap_ptr[P.ngap] : 0;
   for (int k = lid; k < 4096; k += W) l_tables[k] = tables[k];
-  State S; S.v = v; S.g = g; S.refractory = refractory; S.last = last; S.adapt = adapt; S.g2 = g2;
-  S.av = l_tables; S.ag = l_tables + 1024; S.aw = l_tables + 2048; S.as = l_tables + 3072;
-  if (lid == 0) { l_nactive = *nactive_g; l_status = STATUS_OK; l_carry = 0; }
+  if (lid <= P.ngraded) l_goff[lid] = P.graded ? graded_off[lid] : 0;
+  Tables T; T.av = l_tables; T.ag = l_tables + 1024; T.aw = l_tables + 2048; T.as = l_tables + 3072;
+  if (lid == 0) { l_nactive = *nactive_g; l_status = STATUS_OK; l_carry = 0; l_ccount = *ccount; }
   BARRIER;
   long c = *clock_g;
+#ifdef PROFILE
+  ulong l_prev = __builtin_amdgcn_s_sendmsg_rtnl(0x83);
+#endif
 
   // ---- bin start: drive changes (index order, host-sorted), lazy evolve under the old drive
   for (int base = 0; base < P.nchanged; base += W) {
     const int k = base + lid; int is_new = 0; int i = -1;
     if (k < P.nchanged) {
       i = changed[k];
-      evolve(&P, &S, i, c - 1, drive[i]);
+      evolve(&P, &T, i, c - 1, drive[i], last, CELL_ARGS);
       drive[i] = changed_drive[k];
       is_new = flags[i] == 0;
     }
@@ -261,150 +253,174 @@ void advance_bin(__global const Params* Pp,
     if (lid == W - 1) l_nactive += pos + is_new;
     BARRIER;
   }
+  // presynaptic trace for the first tick (later ticks update it at the end of the previous tick)
+  if (lid == 0) {
+    if (P.presyn) {
+      const float delivered = ln_trace[0] * P.one_minus_er;
+      ln_trace[1] = fma(ln_trace[1], P.ed, delivered);
+      ln_trace[0] *= P.er;
+      const float ratio = ln_trace[1] / P.l_half;
+      float x; const float ov = f_override[0];
+      if (ov == ov) x = ov; else { const double r = (double)ratio; x = (float)(r * sqrt(r)); }
+      ln_trace[2] = P.f_min + P.one_minus_fmin / (1.f + x);
+      trace_log[0] = ratio; trace_log[1] = x;
+    }
+    l_ln_f = ln_trace[2];
+    l_qc = queue_count[(int)(c % P.slots)];
+  }
+  BARRIER;
+  PROF(0);
 
   for (int t = 0; t < P.steps; t++, c++) {
     const int slot = (int)(c % P.slots), future = (int)((c + P.delay) % P.slots);
     const ulong epochA = (ulong)(3 * c + 1), epochB = (ulong)(3 * c + 2);
-    // ---- T0: presynaptic population trace (scalar recurrence)
-    if (lid == 0) {
-      if (P.presyn) {
-        const float delivered = ln_trace[0] * P.one_minus_er;
-        ln_trace[1] = fma(ln_trace[1], P.ed, delivered);
-        ln_trace[0] *= P.er;
-        const float ratio = ln_trace[1] / P.l_half;
-        float x;
-        const float ov = f_override[t];
-        if (ov == ov) x = ov;  // host-verified UCRT powf value for this tick
-        else { const double r = (double)ratio; x = (float)(r * sqrt(r)); }
-        ln_trace[2] = P.f_min + P.one_minus_fmin / (1.f + x);
-        trace_log[2 * t] = ratio; trace_log[2 * t + 1] = x;
-      }
-      l_ln_f = ln_trace[2];
-      l_qc = queue_count[slot];
-      l_ntouched = 0; l_carry = 0;
-    }
-    BARRIER;
-    // ---- T1: coupled cells settle under the previous coupling current
+    // ---- T1+T2: coupled cells and cells with a slow conductance settle under the previous coupling current.
+    // The two sets may overlap, so both claim `last` atomically; the conductance list drops cells whose g2 is 0.
     for (int q = lid; q < P.ngap; q += W) {
-      const int i = gap_cells[q]; evolve(&P, &S, i, c, drive[i] + gap_current[i]);
+      const int i = gap_cells[q]; evolve_shared(&P, &T, i, c, drive[i] + gap_current[i], last, CELL_ARGS);
       atom_max(&akey[i], KEY(epochA, q));
     }
-    BARRIER;
-    // ---- T2: cells with a slow conductance settle (all of them are on the active list)
     if (P.conductance) {
-      const int na = l_nactive;
-      for (int k = lid; k < na; k += W) { const int i = active[k]; if (g2[i] != 0.f) evolve(&P, &S, i, c, drive[i] + gap_current[i]); }
-      BARRIER;
+      const int nc = l_ccount; int kept_total = 0;
+      for (int base = 0; base < nc; base += W * ITEMS) {
+        int ii[ITEMS]; int keep[ITEMS]; int nk = 0;
+        const int k0 = base + lid * ITEMS;
+        for (int m = 0; m < ITEMS; m++) {
+          const int k = k0 + m; keep[m] = 0; ii[m] = -1;
+          if (k < nc) { const int i = clist[k]; ii[m] = i; if (g2[i] != 0.f) { evolve_shared(&P, &T, i, c, drive[i] + gap_current[i], last, CELL_ARGS); keep[m] = 1; } else cflag[i] = 0; nk += keep[m]; }
+        }
+        const int kpos = work_group_scan_exclusive_add(nk);
+        BARRIER;
+        int kp = kept_total + kpos;
+        for (int m = 0; m < ITEMS; m++) if (keep[m]) clist[kp++] = ii[m];
+        kept_total += work_group_broadcast(kpos + nk, W - 1);
+        BARRIER;
+      }
+      if (lid == 0) l_ccount = kept_total;
     }
-    // ---- T3: coupling currents from the settled voltages
-    for (int q = lid; q < P.ngap; q += W) {
-      const int i = gap_cells[q]; const float vi = v[i]; float total = 0.f;
-      for (long e = gap_ptr[q]; e < gap_ptr[q + 1]; e++) total = fma(v[gap_post[e]] - vi, gap_coef[e], total);
+    BARRIER;
+    PROF(1);
+    // ---- T3: coupling currents from the settled voltages: gather the voltage differences, then chain per cell
+    #pragma unroll 4
+    for (int e = lid; e < ngap_edges; e += W) gap_x[e] = v[gap_post[e]] - v[gap_cell_of_edge[e]];
+    BARRIER;
+    for (int k = lid; k < P.ngap; k += W) {
+      const int q = gap_order[k]; const int i = gap_cells[q]; float total = 0.f;
+      const long e0 = gap_ptr[q], e1 = gap_ptr[q + 1];
+      #pragma unroll 8
+      for (long e = e0; e < e1; e++) total = fma(gap_x[e], gap_coef[e], total);
       gap_current[i] = total;
     }
     BARRIER;
-    // ---- T4/T5: graded cells release onto every target this tick
+    PROF(2);
+    // ---- T4/T5: graded cells release onto every target. Targets are unique within a cell's CSR row,
+    // so each row is applied directly, rows in cell order, which is the CPU's delivery order.
     if (P.graded) {
       if (lid < P.ngraded) {
         const int q = lid, i = graded_cells[q];
-        evolve(&P, &S, i, c, drive[i] + gap_current[i]);
-        atom_max(&akey[i], KEY(epochA, (ulong)P.ngap + (ulong)graded_off[q]));
+        evolve_shared(&P, &T, i, c, drive[i] + gap_current[i], last, CELL_ARGS);
+        atom_max(&akey[i], KEY(epochA, (ulong)P.ngap + (ulong)l_goff[q]));
         const float depol = v[i] + 52.f;
         l_gr_on[q] = depol > 0.f; l_gr_r[q] = P.graded_rate * depol * P.dt;
       }
       BARRIER;
-      if (lid == 0) {
-        long off = 0;
-        for (int q = 0; q < P.ngraded; q++) { l_goff[q] = off; if (l_gr_on[q]) off += ptr[graded_cells[q] + 1] - ptr[graded_cells[q]]; }
-        l_goff[P.ngraded] = off; l_D = (int)off; if (off > P.dmax) l_status = STATUS_GRADED_OVERFLOW;
-      }
-      BARRIER;
-      if (l_status != STATUS_OK) break;
-      for (int q = 0; q < P.ngraded; q++) {  // pass 1: every target settles to this tick (one lane per target)
-        if (!l_gr_on[q]) continue;
-        const int i = graded_cells[q]; const long p0 = ptr[i], p1 = ptr[i + 1];
-        for (long e = p0 + lid; e < p1; e += W) {
-          const int j = post[e]; evolve_shared(&P, &S, j, c, drive[j] + gap_current[j]);
-          del_j[(int)(l_goff[q] + (e - p0))] = j;
-        }
-      }
-      BARRIER;
-      for (int q = 0; q < P.ngraded; q++) {  // pass 2: release onto non-refractory targets
+      for (int q = 0; q < P.ngraded; q++) {
         if (!l_gr_on[q]) continue;
         const int i = graded_cells[q]; const long p0 = ptr[i], p1 = ptr[i + 1]; const float r = l_gr_r[q];
-        const long posbase = (long)P.ngap + graded_off[q] + 1;
-        for (long e = p0 + lid; e < p1; e += W) {
-          const int f = (int)(l_goff[q] + (e - p0)); const int j = del_j[f];
-          if (refractory[j] == 0) {
-            del_w[f] = weight[e] * r; del_s[f] = (P.slow && slow_flag[e]) ? 1 : 0;
-            if (atomic_inc(&dcount[j]) == 0) touched[atomic_inc(&l_ntouched)] = j;
-            atom_max(&akey[j], KEY(epochA, (ulong)(posbase + (e - p0))));
-          } else del_j[f] = -1;
+        const long posbase = (long)P.ngap + l_goff[q] + 1;
+        for (long base = p0; base < p1; base += W * ITEMS) {
+          int jj[ITEMS]; long dd[ITEMS]; Cell cc[ITEMS]; float cur[ITEMS];
+          const long e0 = base + (long)lid * ITEMS;
+          for (int m = 0; m < ITEMS; m++) { const long e = e0 + m; jj[m] = e < p1 ? post[e] : -1; }
+          for (int m = 0; m < ITEMS; m++) { dd[m] = jj[m] >= 0 ? c - atom_max(&last[jj[m]], c) : 0; }
+          for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { cc[m] = load_cell(&P, jj[m], CELL_ARGS); cur[m] = drive[jj[m]] + gap_current[jj[m]]; }
+          for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { evolve_cell(&P, &T, &cc[m], cur[m], dd[m]); store_cell(&P, jj[m], &cc[m], CELL_ARGS); }
+          for (int m = 0; m < ITEMS; m++) {
+            const int j = jj[m]; if (j < 0) break;
+            const long e = e0 + m;
+            if (refractory[j] == 0) {
+              const float g2_before = g2[j];
+              deliver(&P, g, g2, j, weight[e] * r, (P.slow && slow_flag[e]) ? 1 : 0);
+              note_conductance(&P, g2, cflag, clist, &l_ccount, j, g2_before);
+              atom_max(&akey[j], KEY(epochA, (ulong)(posbase + (e - p0))));
+            }
+          }
         }
+        BARRIER;
       }
-      BARRIER;
-      apply_deliveries(&P, lid, l_D, &l_ntouched, &l_carry, touched, dcount, dstart, dfill, del_j, del_w, del_s, bucket_f, bucket_w, bucket_s, g, g2);
     }
+    PROF(3);
     // ---- append phase-A awakenings in CPU order: gap cells, then each graded cell and its targets
     if (lid == 0) l_carry = 0;
     barrier(CLK_LOCAL_MEM_FENCE);
-    for (int base = 0; base < P.ngap; base += W) {
-      const int q = base + lid; int is_new = 0; int j = -1;
-      if (q < P.ngap) { j = gap_cells[q]; is_new = (akey[j] == KEY(epochA, q)) && flags[j] == 0; }
-      const int pos = work_group_scan_exclusive_add(is_new);
-      if (is_new) { flags[j] = 1; active[l_nactive + l_carry + pos] = j; }
-      BARRIER;
-      if (lid == W - 1) l_carry += pos + is_new;
-      barrier(CLK_LOCAL_MEM_FENCE);
-    }
-    if (P.graded) {
-      for (int q = 0; q < P.ngraded; q++) {
-        const int i = graded_cells[q]; const long p0 = ptr[i];
-        const long posbase = (long)P.ngap + graded_off[q];
-        const long count = 1 + (l_gr_on[q] ? (ptr[i + 1] - p0) : 0);
-        for (long base = 0; base < count; base += W) {
-          const long k = base + lid; int is_new = 0; int j = -1;
-          if (k < count) {
-            j = k == 0 ? i : post[p0 + k - 1];
-            is_new = (akey[j] == KEY(epochA, (ulong)(posbase + k))) && flags[j] == 0;
+    {
+      const long total = (long)P.ngap + (P.graded ? l_goff[P.ngraded] : 0);
+      for (long base = 0; base < total; base += W * ITEMS) {
+        int jj[ITEMS]; int nw[ITEMS]; int cnt = 0;
+        const long k0 = base + (long)lid * ITEMS;
+        for (int m = 0; m < ITEMS; m++) {
+          const long k = k0 + m; nw[m] = 0; jj[m] = -1;
+          if (k < total) {
+            int j = -1;
+            if (k < P.ngap) j = gap_cells[k];
+            else {
+              const long p = k - P.ngap;  // position within the graded segments
+              int q = 0; while (q + 1 < P.ngraded && l_goff[q + 1] <= p) q++;
+              const long off = p - l_goff[q];
+              if (off == 0) j = graded_cells[q];
+              else if (l_gr_on[q]) j = post[ptr[graded_cells[q]] + off - 1];
+            }
+            if (j >= 0 && akey[j] == KEY(epochA, (ulong)k) && flags[j] == 0) { nw[m] = 1; jj[m] = j; cnt++; }
           }
-          const int pos = work_group_scan_exclusive_add(is_new);
-          if (is_new) { flags[j] = 1; active[l_nactive + l_carry + pos] = j; }
-          BARRIER;
-          if (lid == W - 1) l_carry += pos + is_new;
-          barrier(CLK_LOCAL_MEM_FENCE);
         }
+        const int pos = work_group_scan_exclusive_add(cnt);
+        int p = l_nactive + l_carry + pos;
+        for (int m = 0; m < ITEMS; m++) if (nw[m]) { flags[jj[m]] = 1; active[p++] = jj[m]; }
+        const int block = work_group_broadcast(pos + cnt, W - 1);
+        BARRIER;
+        if (lid == 0) l_carry += block;
+        barrier(CLK_LOCAL_MEM_FENCE);
       }
     }
     if (lid == 0) { l_nactive += l_carry; l_carry = 0; }
     BARRIER;
+    PROF(4);
     // ---- P4: active list: evolve, threshold, keep/drop (stable in-place compaction), queue spikes in list order
     {
       const int na = l_nactive; int kept_total = 0, spiked_total = 0;
       const int qc0 = queue_count[future];
-      for (int base = 0; base < na; base += W) {
-        const int k = base + lid; int keep = 0, spike = 0; int i = -1;
-        if (k < na) {
-          i = active[k]; evolve(&P, &S, i, c, drive[i] + gap_current[i]);
-          const int is_graded = P.graded && graded_flag[i];
-          const float vi = v[i], di = drive[i];
-          spike = !is_graded && refractory[i] == 0 && vi > -45.f;
-          keep = is_graded || vi > -45.f || di > 7.f || di + g[i] > 7.f || gap_current[i] != 0.f || (P.conductance && g2[i] != 0.f);
+      for (int base = 0; base < na; base += W * ITEMS) {
+        int ii[ITEMS]; int keep[ITEMS], spike[ITEMS]; long dd[ITEMS]; Cell cc[ITEMS]; float di[ITEMS], gc[ITEMS]; int nk = 0, ns = 0;
+        const int k0 = base + lid * ITEMS;
+        for (int m = 0; m < ITEMS; m++) { const int k = k0 + m; ii[m] = k < na ? active[k] : -1; }
+        for (int m = 0; m < ITEMS; m++) { const int i = ii[m]; if (i >= 0) { dd[m] = c - last[i]; cc[m] = load_cell(&P, i, CELL_ARGS); di[m] = drive[i]; gc[m] = gap_current[i]; } }
+        for (int m = 0; m < ITEMS; m++) {
+          const int i = ii[m]; keep[m] = spike[m] = 0;
+          if (i >= 0) {
+            if (dd[m] > 0) { evolve_cell(&P, &T, &cc[m], di[m] + gc[m], dd[m]); store_cell(&P, i, &cc[m], CELL_ARGS); last[i] = c; }
+            const int is_graded = P.graded && graded_flag[i];
+            spike[m] = !is_graded && cc[m].refr == 0 && cc[m].v > -45.f;
+            keep[m] = is_graded || cc[m].v > -45.f || di[m] > 7.f || di[m] + cc[m].g > 7.f || gc[m] != 0.f || (P.conductance && cc[m].g2 != 0.f);
+            nk += keep[m]; ns += spike[m];
+          }
         }
-        const int kpos = work_group_scan_exclusive_add(keep);
-        const int spos = work_group_scan_exclusive_add(spike);
+        const int kpos = work_group_scan_exclusive_add(nk);
+        const int spos = work_group_scan_exclusive_add(ns);
         BARRIER;  // every read of active[] in this block precedes the writes below
-        if (k < na) {
-          if (spike) { queue[(long)future * n + qc0 + spiked_total + spos] = i; counts[i]++; }
-          if (keep) active[kept_total + kpos] = i; else flags[i] = 0;
+        int kp = kept_total + kpos, sp = qc0 + spiked_total + spos;
+        for (int m = 0; m < ITEMS; m++) {
+          if (ii[m] < 0) break;
+          if (spike[m]) { queue[(long)future * n + sp] = ii[m]; sp++; counts[ii[m]]++; }
+          if (keep[m]) active[kp++] = ii[m]; else flags[ii[m]] = 0;
         }
-        kept_total += work_group_broadcast(kpos + keep, W - 1);
-        spiked_total += work_group_broadcast(spos + spike, W - 1);
+        kept_total += work_group_broadcast(kpos + nk, W - 1);
+        spiked_total += work_group_broadcast(spos + ns, W - 1);
         BARRIER;
       }
       if (lid == 0) { l_nactive = kept_total; queue_count[future] = qc0 + spiked_total; l_qtotal = 0; l_ntouched = 0; }
       BARRIER;
     }
+    PROF(5);
     // ---- P5: deliver the spikes due this tick (queue order, then edge order)
     {
       const int qc = l_qc;
@@ -412,7 +428,7 @@ void advance_bin(__global const Params* Pp,
         const int q = base + lid; long deg = 0;
         if (q < qc) { const int i = queue[(long)slot * n + q]; xq[q] = recovered(&P, resource, resource_time, i, c); deg = ptr[i + 1] - ptr[i]; }
         const long pos = work_group_scan_exclusive_add(deg);
-        if (q < qc) qoff[q] = l_qtotal + pos;
+        if (q < qc) { qoff[q] = l_qtotal + pos; if (q < QOFF_LOCAL) l_qoff[q] = (int)(l_qtotal + pos); }
         BARRIER;
         if (lid == W - 1) l_qtotal += pos + deg;
         BARRIER;
@@ -421,63 +437,123 @@ void advance_bin(__global const Params* Pp,
       BARRIER;
       if (l_status != STATUS_OK) break;
       const int D = l_D;
-      for (int f = lid; f < D; f += W) {  // pass 1: every target settles to this tick (one lane per target)
-        int lo = 0, hi = qc - 1;  // largest q with qoff[q] <= f
-        while (lo < hi) { const int mid = (lo + hi + 1) >> 1; if (qoff[mid] <= (long)f) lo = mid; else hi = mid - 1; }
-        const int q = lo; const int i = queue[(long)slot * n + q]; const long e = ptr[i] + ((long)f - qoff[q]);
-        const int j = post[e]; evolve_shared(&P, &S, j, c, drive[j] + gap_current[j]);
-        del_j[f] = j; del_e[f] = e; del_q[f] = q;
+      PROF(6);
+      for (int base = 0; base < D; base += W * ITEMS) {  // pass 1: every target settles to this tick (one lane per target)
+        int jj[ITEMS]; long dd[ITEMS]; Cell cc[ITEMS]; float cur[ITEMS];
+        const int f0 = base + lid * ITEMS;
+        for (int m = 0; m < ITEMS; m++) {
+          const int f = f0 + m; jj[m] = -1;
+          if (f < D) {
+            int lo = 0, hi = qc - 1;  // largest q with qoff[q] <= f
+            if (qc <= QOFF_LOCAL) { while (lo < hi) { const int mid = (lo + hi + 1) >> 1; if (l_qoff[mid] <= f) lo = mid; else hi = mid - 1; } }
+            else { while (lo < hi) { const int mid = (lo + hi + 1) >> 1; if (qoff[mid] <= (long)f) lo = mid; else hi = mid - 1; } }
+            const int q = lo; const int i = queue[(long)slot * n + q]; const long e = ptr[i] + ((long)f - qoff[q]);
+            jj[m] = post[e]; del_j[f] = jj[m]; del_e[f] = e; del_q[f] = q;
+          }
+        }
+        for (int m = 0; m < ITEMS; m++) { dd[m] = jj[m] >= 0 ? c - atom_max(&last[jj[m]], c) : 0; }
+        for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { cc[m] = load_cell(&P, jj[m], CELL_ARGS); cur[m] = drive[jj[m]] + gap_current[jj[m]]; }
+        for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { evolve_cell(&P, &T, &cc[m], cur[m], dd[m]); store_cell(&P, jj[m], &cc[m], CELL_ARGS); }
       }
       BARRIER;
-      for (int f = lid; f < D; f += W) {  // pass 2: deliver to non-refractory targets
+      PROF(7);
+      for (int f = lid; f < D; f += W) {  // pass 2: link each delivery to its non-refractory target
         const int j = del_j[f];
         if (refractory[j] == 0) {
           const long e = del_e[f];
           float wx = weight[e] * xq[del_q[f]];
           if (P.presyn && presyn_edge[e]) wx = wx * l_ln_f;
           del_w[f] = wx; del_s[f] = (P.slow && slow_flag[e]) ? 1 : 0;
-          if (atomic_inc(&dcount[j]) == 0) touched[atomic_inc(&l_ntouched)] = j;
           atom_max(&akey[j], KEY(epochB, f));
+          const int old = atomic_xchg(&head[j], f); nxt[f] = old;
+          if (old < 0) touched[atomic_inc(&l_ntouched)] = j;
         } else del_j[f] = -1;
       }
       for (int q = lid; q < qc; q += W) { const int i = queue[(long)slot * n + q]; resource[i] = xq[q] * P.depress_factor; }
       BARRIER;
-      apply_deliveries(&P, lid, D, &l_ntouched, &l_carry, touched, dcount, dstart, dfill, del_j, del_w, del_s, bucket_f, bucket_w, bucket_s, g, g2);
-      // append phase-B awakenings in delivery order
+      PROF(8);
+      {  // apply each target's deliveries in flat (CPU) order
+        const int nt = l_ntouched;
+        for (int k = lid; k < nt; k += W) {
+          const int j = touched[k];
+          int fs[LIST_MAX]; int cnt = 0; int f = head[j]; int overflow = 0;
+          while (f >= 0) { if (cnt < LIST_MAX) fs[cnt] = f; else overflow = 1; cnt++; f = nxt[f]; }
+          const float g2_before = g2[j];
+          if (!overflow) {
+            for (int a = 1; a < cnt; a++) { const int fk = fs[a]; int b = a - 1; while (b >= 0 && fs[b] > fk) { fs[b + 1] = fs[b]; b--; } fs[b + 1] = fk; }
+            for (int a = 0; a < cnt; a++) deliver(&P, g, g2, j, del_w[fs[a]], del_s[fs[a]]);
+          } else {  // very long list: repeatedly take the smallest remaining flat index
+            int prev = -1;
+            for (int a = 0; a < cnt; a++) {
+              int best = 0x7fffffff; for (int x = head[j]; x >= 0; x = nxt[x]) if (x > prev && x < best) best = x;
+              deliver(&P, g, g2, j, del_w[best], del_s[best]); prev = best;
+            }
+          }
+          note_conductance(&P, g2, cflag, clist, &l_ccount, j, g2_before);
+          head[j] = -1;
+        }
+      }
+      BARRIER;
+      PROF(9);
+      // ---- append phase-B awakenings in delivery order; reset the cells that spiked this tick; next trace
       if (lid == 0) l_carry = 0;
       barrier(CLK_LOCAL_MEM_FENCE);
-      for (int base = 0; base < D; base += W) {
-        const int f = base + lid; int is_new = 0; int j = -1;
-        if (f < D) { j = del_j[f]; is_new = j >= 0 && (akey[j] == KEY(epochB, f)) && flags[j] == 0; }
-        const int pos = work_group_scan_exclusive_add(is_new);
-        if (is_new) { flags[j] = 1; active[l_nactive + l_carry + pos] = j; }
+      for (int base = 0; base < D; base += W * ITEMS) {
+        int jj[ITEMS]; int nw[ITEMS]; int cnt = 0;
+        const int k0 = base + lid * ITEMS;
+        for (int m = 0; m < ITEMS; m++) {
+          const int f = k0 + m; nw[m] = 0; jj[m] = -1;
+          if (f < D) { const int j = del_j[f]; if (j >= 0 && akey[j] == KEY(epochB, f) && flags[j] == 0) { nw[m] = 1; jj[m] = j; cnt++; } }
+        }
+        const int pos = work_group_scan_exclusive_add(cnt);
+        int p = l_nactive + l_carry + pos;
+        for (int m = 0; m < ITEMS; m++) if (nw[m]) { flags[jj[m]] = 1; active[p++] = jj[m]; }
+        const int block = work_group_broadcast(pos + cnt, W - 1);
         BARRIER;
-        if (lid == W - 1) l_carry += pos + is_new;
+        if (lid == 0) l_carry += block;
         barrier(CLK_LOCAL_MEM_FENCE);
       }
-      if (lid == 0) { l_nactive += l_carry; l_carry = 0; queue_count[slot] = 0; }
-      BARRIER;
-    }
-    // ---- P6: reset the cells that spiked this tick
-    {
       const int qf = queue_count[future];
       for (int q = lid; q < qf; q += W) {
         const int i = queue[(long)future * n + q];
         v[i] = -52.f; g[i] = 0.f; if (P.slow) g2[i] = 0.f; refractory[i] = (short)P.rfc;
         if (P.adapting) adapt[i] += P.has_adapt_cell ? adapt_b_cell[i] : P.adapt_b;
       }
-      if (lid == 0 && P.presyn) {
-        float t0 = ln_trace[0];
-        for (int q = 0; q < qf; q++) if (ln_cell[queue[(long)future * n + q]]) t0 += P.ln_inc;
-        ln_trace[0] = t0;
+      if (lid == 0) {
+        l_nactive += l_carry; l_carry = 0; queue_count[slot] = 0;
+        if (P.presyn) {
+          float t0 = ln_trace[0];
+          for (int q = 0; q < qf; q++) if (ln_cell[queue[(long)future * n + q]]) t0 += P.ln_inc;
+          ln_trace[0] = t0;
+          if (t + 1 < P.steps) {  // the next tick's trace (CPU: start of the next tick)
+            const float delivered = ln_trace[0] * P.one_minus_er;
+            ln_trace[1] = fma(ln_trace[1], P.ed, delivered);
+            ln_trace[0] *= P.er;
+            const float ratio = ln_trace[1] / P.l_half;
+            float x; const float ov = f_override[t + 1];
+            if (ov == ov) x = ov; else { const double r = (double)ratio; x = (float)(r * sqrt(r)); }
+            ln_trace[2] = P.f_min + P.one_minus_fmin / (1.f + x);
+            trace_log[2 * (t + 1)] = ratio; trace_log[2 * (t + 1) + 1] = x;
+          }
+        }
+        l_ln_f = ln_trace[2];
+        l_qc = queue_count[(int)((c + 1) % P.slots)];
       }
       BARRIER;
+      PROF(10);
     }
   }
   // ---- bin end: settle every cell to the last tick
   if (l_status == STATUS_OK) {
-    for (int i = lid; i < n; i += W) evolve(&P, &S, i, c - 1, drive[i] + gap_current[i]);
+    for (int base = 0; base < n; base += W * ITEMS) {
+      int ii[ITEMS]; long dd[ITEMS]; Cell cc[ITEMS]; float cur[ITEMS];
+      const int i0 = base + lid * ITEMS;
+      for (int m = 0; m < ITEMS; m++) { const int i = i0 + m; ii[m] = i < n ? i : -1; dd[m] = i < n ? (c - 1) - last[i] : 0; }
+      for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { cc[m] = load_cell(&P, ii[m], CELL_ARGS); cur[m] = drive[ii[m]] + gap_current[ii[m]]; }
+      for (int m = 0; m < ITEMS; m++) if (dd[m] > 0) { evolve_cell(&P, &T, &cc[m], cur[m], dd[m]); store_cell(&P, ii[m], &cc[m], CELL_ARGS); last[ii[m]] = c - 1; }
+    }
   }
   BARRIER;
-  if (lid == 0) { *nactive_g = l_nactive; *clock_g = c; *status = l_status; }
+  PROF(11);
+  if (lid == 0) { *nactive_g = l_nactive; *clock_g = c; *status = l_status; *ccount = l_ccount; }
 }
