@@ -1,0 +1,164 @@
+{
+  "schema": "flybrain.odor_conditioning_probe.v1",
+  "brain_configuration": "benchmarks/olfactory-route-rest-graded.json",
+  "circuit_run": "outputs/conditioning-circuit/20260913T085447619968Z-ee317956",
+  "mbon_id": 10704,
+  "teacher_id": 11900,
+  "side": "L",
+  "cue_rule": "The two ORN types whose baseline MBON11_L response is nonzero in the graded-APL calibrated-lobe screen (outputs/olfactory-route/20260914T011731357375Z-17ee5493: ORN_DL1 12 spikes, ORN_VA6 11 spikes; every other type 0 to 2). A = ORN_DL1 (126 responding KCs), B = ORN_VA6 (197 responding KCs), 72 KCs shared (57% of A). Chosen by that rule before any conditioning outcome.",
+  "cue_a": "ORN_DL1",
+  "cue_b": "ORN_VA6",
+  "step_ms": 5,
+  "odor_onset_ms": 500,
+  "odor_duration_ms": 1000,
+  "trial_tail_ms": 1500,
+  "peak_rate_hz": 68.0,
+  "teacher_current": 30.0,
+  "teacher_pulse_ms": 20,
+  "training_trials": 3,
+  "eta": 0.003,
+  "minimum_fraction": 0.1,
+  "eligibility_tau_ms": 500.0,
+  "conditions": [
+    {
+      "name": "forward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "frozen",
+      "learning": false,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          0,
+          100
+        ],
+        [
+          120,
+          100
+        ],
+        [
+          240,
+          100
+        ],
+        [
+          360,
+          100
+        ],
+        [
+          480,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "backward",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -1200,
+          100
+        ],
+        [
+          -1080,
+          100
+        ],
+        [
+          -960,
+          100
+        ],
+        [
+          -840,
+          100
+        ],
+        [
+          -720,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "unpaired",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": [
+        [
+          -6600,
+          100
+        ],
+        [
+          -6480,
+          100
+        ],
+        [
+          -6360,
+          100
+        ],
+        [
+          -6240,
+          100
+        ],
+        [
+          -6120,
+          100
+        ]
+      ]
+    },
+    {
+      "name": "no_teacher_current",
+      "learning": true,
+      "cue": "A",
+      "teacher_pulses_ms": []
+    }
+  ],
+  "trial_lead_ms": 7000,
+  "test_cues": [
+    "A",
+    "B"
+  ],
+  "response_window": "MBON11 L spikes from odor onset to 200 ms after odor offset",
+  "reset_policy": "Fresh NativeBrain, fresh damping state and fresh transduction state for every training arm and every cue test. Tests import only the saved plastic weights, clear eligibility traces and disable learning.",
+  "boundary": "Cues are measured-transduction odor pulses from flybrain.odor_world, not odorants; the teacher is a synthetic current in the candidate dopamine neuron. The rule receives only observed spike counts. The brain configuration is the declared calibration comparator, not a validated fly. Three trials per arm, no parameter search. Rule 2 with tonic subtraction (teacher_tonic_hz 27.0): measured timing kernel (Handler 2019 Fig. 2E, graphical), eta ln(2)/300 per spike pair, fraction ceiling 2.0 (chosen). Readout: five declared onset phases per cue, mean and SD. Cue pair re-declared on the current lobe because v6 cue A (ORN_DM5) drove no MBON11_L spikes and could not be depressed. Brain: the calibrated resting lobe with graded APL (rest-graded). Spontaneous ORN drive is present throughout training and tests.",
+  "rule": "measured_timing",
+  "rule_spec": "docs/research/2026-09-13-timing-rule-spec.md",
+  "predictions_before_run": [
+    "no-teacher arm stays within noise of baseline for both cues (tonic pairing removed)",
+    "forward pairing depresses cue A below baseline beyond twice the baseline SD; cue B within noise",
+    "backward pairing potentiates cue A; unpaired within noise; frozen equals baseline exactly"
+  ],
+  "test_peak_rates_hz": [
+    64.0,
+    66.0,
+    68.0,
+    70.0,
+    72.0
+  ],
+  "teacher_protocol": "Handler 2019 explant DAN activation: five 100 ms pulses with 20 ms gaps (about 600 ms), here as current 30 in left PPL101 (isolated-cell rate about 133 Hz). Forward: DAN onset at odor onset (ISI 0, strongest measured depression). Backward: DAN onset 1.2 s before odor onset (strongest measured potentiation). Unpaired: DAN block ending 6 s before odor onset (measured null). Trial lead 7 s so the unpaired block fits.",
+  "readout": "Five declared odor peak rates (64 to 72 Hz) per cue on fresh brains; mean and SD. Onset-phase repeats were void: a silent fresh brain is shift-invariant (run 3).",
+  "teacher_tonic_hz": 27.0,
+  "teacher_tonic_basis": "The rule pairs Kenyon cell spikes with the teacher's deviation from its tonic rate, not with every spike. Basis: Handler 2019 measured the timing kernel with DAN activation pulses on top of the cell's own tonic firing, so the kernel describes the effect of added teacher activity; PPL1-gamma1pedc rests at 20.1 +/- 1.0 spikes/s in vivo (Huang et al. 2024, Nature 634:1141, doi:10.1038/s41586-024-07819-w, PMID 39038490, Source Data; docs/research/2026-09-14-dan-resting-rate.md), and dips below rest carry signal (sucrose 17.0 to 13.2 spikes/s, same source). The tonic value used is this brain's own measured PPL101 resting rate, 27.0 Hz (graded-lobe screen outputs/olfactory-route/20260914T011731357375Z-17ee5493), so the subtraction is an observed quantity of the same brain, not a target. v7 (teacher_tonic_hz 0) showed the tonic pairing potentiates every cue-A synapse through the asymmetric kernel (docs/findings/2026-09-14-conditioning-v7.md)."
+}

@@ -174,6 +174,7 @@ appears to be unmeasured.
 | KC spontaneous rate | ~0 Hz ("most cells ... zero") | antennae removed | Gruntman 2013 Methods |
 | KC odor response probability | 7 to 19 percent of odors (strict to lenient) | 1 s odor | Murthy 2008 text |
 | MBON-gamma1pedc baseline | 5 to 10 Hz (graphical) | pre-odor | Hige 2015 Neuron Fig 1E |
+| PPL1-gamma1pedc baseline | 20.1 +/- 1.0 spikes/s (n = 20, Source Data) | in vivo voltage imaging, rest | Huang 2024 Nature doi:10.1038/s41586-024-07819-w; docs/research/2026-09-14-dan-resting-rate.md |
 | MBON-gamma1pedc evoked | 118 spikes in 1.4 s; back to baseline in ~0.3 s | 1 s odor | Hige 2015 Neuron text, Fig 1E |
 | P-EN standing rate | 3.9 +/- 2.6 Hz | tethered, standing | Turner-Evans 2017 Methods |
 | Global rest vs walk | walking raises brain-wide dF/F, R = 0.37 +/- 0.19 | behaving, n = 6 | Aimon 2019 Results |

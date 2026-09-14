@@ -1,0 +1,293 @@
+"""Odor conditioning probe, process-parallel.
+
+Same protocol, same numbers as scripts/run_conditioning_probe_v2.py: every
+training arm and every cue test is a fresh brain, so they are independent jobs.
+This driver runs them across worker processes (each worker loads the graph once
+and keeps it). Output layout and run.json shape match the serial script so the
+findings tooling reads both. Run in .runtime/brain/venv.
+"""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC, datetime
+import gc
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from flybrain.brain_configuration import configure_brain, load_configuration
+from flybrain.brain_probe import file_sha256, import_native_brain, write_json
+from flybrain.conditioning import CandidateEligibilityPlasticity
+from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
+from scripts.probe_olfactory_route import background_currents, load_annotations
+from scripts.run_conditioning_probe_v2 import trial_layout
+
+_CTX = None
+
+
+def context(plan_path: Path, output: Path) -> dict:
+    """Per-process state: the graph-backed objects the serial script builds once in run()."""
+    global _CTX
+    if _CTX is not None and _CTX["output"] == output:
+        return _CTX
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    config = load_configuration(ROOT / plan["brain_configuration"])
+    source = ROOT / ".runtime/brain/source"
+    graph = source / "outputs/doom/malecns_v1/graph.npz"
+    dll = source / "outputs/doom/libneural.dll"
+    NativeBrain = import_native_brain(source, dll)
+    receptors = ReceptorIndex.from_annotations(ROOT)
+    probe = NativeBrain(graph)
+    index = {int(r): i for i, r in enumerate(probe.ids)}
+    mbon, teacher = index[plan["mbon_id"]], index[plan["teacher_id"]]
+    circuit = ROOT / plan["circuit_run"]
+    with np.load(circuit / "eligible_edges.npz", allow_pickle=False) as saved:
+        mask = saved["target_id"] == plan["mbon_id"]
+        edges = np.asarray(saved["edge_index"][mask], dtype=np.int64)
+        pres = np.asarray(saved["source_graph_index"][mask], dtype=np.int64)
+        base = saved["weight"][mask].copy()
+    if np.any(probe.post[edges] != mbon) or not np.array_equal(probe.weight[edges], base):
+        raise ValueError("Eligible edges do not match the graph")
+    n = int(probe.n)
+    probe_ids = np.asarray(probe.ids)
+    del probe
+    gc.collect()
+    dt = plan["step_ms"]
+    cue_types = {"A": plan["cue_a"], "B": plan["cue_b"]}
+    phases = [float(x) for x in plan.get("test_peak_rates_hz", [plan["peak_rate_hz"]])]
+    series = {}
+    for cue, orn_type in cue_types.items():
+        for peak in sorted(set([float(plan["peak_rate_hz"])] + phases)):
+            vectors, _ = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
+                                              peak, float(dt), tail_ms=float(plan["trial_tail_ms"]))
+            series[(cue, peak)] = vectors
+    teacher_vector = np.zeros(n, dtype=np.float32)
+    teacher_vector[teacher] = plan["teacher_current"]
+    types_all, _, classes_all = load_annotations(ROOT, probe_ids)
+    background, background_record = background_currents(config, n, types_all, classes_all, receptors)
+    zero = np.ascontiguousarray(background, dtype=np.float32)
+    selected = np.concatenate((np.unique(pres), [teacher, mbon])).astype(np.int64)
+    _CTX = dict(output=output, plan=plan, config=config, graph=graph, NativeBrain=NativeBrain, mbon=mbon, teacher=teacher,
+                edges=edges, pres=pres, base=base, n=n, dt=dt, series=series, teacher_vector=teacher_vector,
+                background=background, background_record=background_record, zero=zero, selected=selected,
+                onset_bin=plan["odor_onset_ms"] // dt, response_end=(plan["odor_onset_ms"] + plan["odor_duration_ms"] + 200) // dt,
+                phases=phases, cue_types=cue_types, rule_name=plan.get("rule", "candidate_eligibility"))
+    return _CTX
+
+
+def fresh_brain(c):
+    model = c["NativeBrain"](c["graph"])
+    damping, record = configure_brain(c["config"], model, c["graph"])
+    return model, damping, record
+
+
+def run_trial(c, model, damping, cue, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, phase=None):
+    plan, dt = c["plan"], c["dt"]
+    vectors = c["series"][(cue, float(plan["peak_rate_hz"]) if phase is None else phase)]
+    total = lead_bins + len(vectors)
+    for row in range(total):
+        drive = c["zero"] if row < lead_bins else vectors[row - lead_bins] + c["background"]
+        if teacher_mask[row]:
+            drive = drive + c["teacher_vector"]
+        observed, _ = damping.step_with_current(np.ascontiguousarray(drive, dtype=np.float32), dt)
+        counts_out[offset + row] = observed[c["selected"]]
+        totals_out[offset + row] = observed.sum(dtype=np.int64)
+        if plasticity is not None:
+            plasticity.update(observed, dt)
+    return total
+
+
+def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, state_name: str | None) -> dict:
+    """One cue test on a fresh brain: identical to one inner iteration of the serial test_cues."""
+    c = context(plan_path, output)
+    model, damping, _ = fresh_brain(c)
+    if state_name is not None:
+        state_path = output / f"{state_name}-plastic-state.npz"
+        if c["rule_name"] == "measured_timing":
+            restore_weights(model, state_path)
+        else:
+            restored = CandidateEligibilityPlasticity.import_state(model, state_path)
+            restored.set_enabled(False)
+            restored.trace.fill(0)
+            del restored
+    rows = len(c["series"][(cue, phase)])
+    selected = c["selected"]
+    counts = np.zeros((rows, len(selected)), dtype=np.int32)
+    totals = np.zeros(rows, dtype=np.int64)
+    run_trial(c, model, damping, cue, np.zeros(rows, dtype=bool), 0, None, counts, totals, 0, phase)
+    lo, hi = c["onset_bin"], c["response_end"]
+    path = output / f"{label}-test-{cue}-peak{phase:g}.npz"
+    np.savez_compressed(path, selected_indices=selected, selected_counts=counts, total_counts=totals)
+    del model, damping
+    gc.collect()
+    return {"peak_rate_hz": phase, "mbon_response_spikes": int(counts[lo:hi, -1].sum()), "teacher_spikes": int(counts[:, -2].sum()),
+            "kc_active": int((counts[lo:hi, :-2].sum(0) > 0).sum()), "graph_spikes": int(totals.sum()),
+            "file": str(path.relative_to(ROOT)), "sha256": file_sha256(path)}
+
+
+def train_job(plan_path: Path, output: Path, name: str) -> dict:
+    """One training arm: identical to the serial per-arm block up to and excluding its tests."""
+    c = context(plan_path, output)
+    plan = c["plan"]
+    arm = next(a for a in plan["conditions"] if a["name"] == name)
+    layout = trial_layout(plan, arm)
+    model, damping, config_record = fresh_brain(c)
+    configured = model.weight.copy()
+    if c["rule_name"] == "measured_timing":
+        rule = MeasuredTimingPlasticity(model, c["edges"], c["pres"], c["teacher"], minimum_fraction=plan["minimum_fraction"],
+                                        enabled=arm["learning"], bin_ms=float(c["dt"]),
+                                        teacher_tonic_hz=float(plan.get("teacher_tonic_hz", 0.0)))
+    else:
+        rule = CandidateEligibilityPlasticity(model, c["edges"], c["pres"], c["teacher"], eta=plan["eta"],
+                                              minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"])
+    trials = plan["training_trials"]
+    selected = c["selected"]
+    counts = np.zeros((trials * layout["bins"], len(selected)), dtype=np.int32)
+    totals = np.zeros(trials * layout["bins"], dtype=np.int64)
+    offset = 0
+    for _ in range(trials):
+        offset += run_trial(c, model, damping, arm["cue"], layout["teacher"], layout["lead_bins"], rule, counts, totals, offset)
+    changed = np.flatnonzero(model.weight != configured)
+    if not np.isin(changed, c["edges"]).all():
+        raise AssertionError("Unexpected changes outside declared eligible weights")
+    rule.export_state(output / f"{name}-plastic-state.npz")
+    np.savez_compressed(output / f"{name}-training.npz", selected_indices=selected, selected_counts=counts,
+                        total_counts=totals, teacher_mask=layout["teacher"])
+    fractions = rule.current_weights / rule.base_weights
+    summary = {"config": config_record, "rule": c["rule_name"], "changed_edge_count": int(len(changed)),
+               "edges_above_1.1": int((fractions > 1.1).sum()), "max_fraction": float(fractions.max()),
+               "teacher_spikes_training": int(counts[:, -2].sum()),
+               "teacher_spikes_in_pulses": int(counts[np.tile(layout["teacher"], trials), -2].sum()),
+               "kc_active_training": int((counts[:, :-2].sum(0) > 0).sum()),
+               "minimum_fraction": float(fractions.min()), "mean_fraction": float(fractions.mean()),
+               "edges_below_0.9": int((fractions < 0.9).sum()), "graph_spikes_training": int(totals.sum())}
+    del rule, model, damping
+    gc.collect()
+    return summary
+
+
+def assemble(per_phase_by_cue: dict) -> dict:
+    reports = {}
+    for cue, per_phase in per_phase_by_cue.items():
+        per_phase = sorted(per_phase, key=lambda x: x["peak_rate_hz"])
+        values = np.array([x["mbon_response_spikes"] for x in per_phase], dtype=np.float64)
+        reports[cue] = {"phases": per_phase, "mbon_response_spikes": float(values.mean()),
+                        "mbon_response_sd": float(values.std(ddof=1)) if len(values) > 1 else 0.0,
+                        "kc_active": float(np.mean([x["kc_active"] for x in per_phase])),
+                        "teacher_spikes": float(np.mean([x["teacher_spikes"] for x in per_phase])),
+                        "sha256": "|".join(x["sha256"] for x in per_phase)}
+    return reports
+
+
+def responses_line(tests: dict) -> dict:
+    return {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in tests.items()}
+
+
+def run(plan_path: Path, output: Path, workers: int) -> dict:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if plan["schema"] != "flybrain.odor_conditioning_probe.v1" or plan["side"] != "L":
+        raise ValueError("Unsupported plan")
+    config = load_configuration(ROOT / plan["brain_configuration"])
+    names = [arm["name"] for arm in plan["conditions"]]
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate condition name")
+    output.mkdir(parents=True, exist_ok=False)
+    write_json(output / "protocol.json", plan)
+    write_json(output / "brain-configuration.json", config)
+    source = ROOT / ".runtime/brain/source"
+    graph = source / "outputs/doom/malecns_v1/graph.npz"
+    dll = source / "outputs/doom/libneural.dll"
+    circuit = ROOT / plan["circuit_run"]
+    manifest = json.loads((circuit / "manifest.json").read_text(encoding="utf-8"))
+    if file_sha256(graph) != manifest["graph"]["sha256"]:
+        raise ValueError("Graph differs from inspected anatomy")
+    provenance_paths = [Path(__file__).resolve(), ROOT / "scripts/run_conditioning_probe_v2.py", ROOT / "flybrain/brain_configuration.py",
+                        ROOT / "flybrain/conditioning.py", ROOT / "flybrain/damped.py", ROOT / "flybrain/native/kernel_damped.cpp",
+                        ROOT / "flybrain/odor_world.py", ROOT / "flybrain/timing_plasticity.py", ROOT / "scripts/probe_olfactory_route.py",
+                        plan_path, ROOT / plan["brain_configuration"], graph, dll, circuit / "manifest.json"]
+    provenance = {str(p.relative_to(ROOT)): file_sha256(p) for p in provenance_paths}
+    write_json(output / "provenance.json", provenance)
+    receptors = ReceptorIndex.from_annotations(ROOT)
+    for cue, orn_type in (("A", plan["cue_a"]), ("B", plan["cue_b"])):
+        _, record = pulse_current_series(receptors, orn_type, float(plan["odor_onset_ms"]), float(plan["odor_duration_ms"]),
+                                         float(plan["peak_rate_hz"]), float(plan["step_ms"]), tail_ms=float(plan["trial_tail_ms"]))
+        write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
+    phases = [float(x) for x in plan.get("test_peak_rates_hz", [plan["peak_rate_hz"]])]
+    if not phases or any(x <= 10 or x > 200 for x in phases):
+        raise ValueError("test_peak_rates_hz must be within the source ORN range")
+    rule_name = plan.get("rule", "candidate_eligibility")
+    if rule_name not in ("candidate_eligibility", "measured_timing"):
+        raise ValueError("rule must be candidate_eligibility or measured_timing")
+    cues = plan["test_cues"]
+    started = time.perf_counter()
+    result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
+              "cue_types": {"A": plan["cue_a"], "B": plan["cue_b"]}, "rule": rule_name, "test_peak_rates_hz": phases,
+              "conditions": {}, "provenance": provenance, "workers": workers}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        # Stage 1: baseline tests and every training arm are independent of each other.
+        base_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "baseline", cue, ph, None) for cue in cues for ph in phases}
+        train_futs = {name: pool.submit(train_job, plan_path, output, name) for name in names}
+        baseline = assemble({cue: [base_futs[(cue, ph)].result() for ph in phases] for cue in cues})
+        result["baseline"] = baseline
+        print(json.dumps({"phase": "baseline", "responses": responses_line(baseline),
+                          "kc": {k: v["kc_active"] for k, v in baseline.items()}}), flush=True)
+        # Stage 2: an arm's tests start as soon as its training finishes; weight-reset tests are independent.
+        test_futs, summaries = {}, {}
+        for name, fut in train_futs.items():
+            summaries[name] = fut.result()
+            test_futs[name] = {(cue, ph): pool.submit(test_job, plan_path, output, name, cue, ph, name) for cue in cues for ph in phases}
+        reset_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "weight-reset", cue, ph, None) for cue in cues for ph in phases}
+        for name in names:
+            summary = summaries[name]
+            summary["tests"] = assemble({cue: [test_futs[name][(cue, ph)].result() for ph in phases] for cue in cues})
+            summary["mbon_spike_changes"] = {k: v["mbon_response_spikes"] - baseline[k]["mbon_response_spikes"] for k, v in summary["tests"].items()}
+            result["conditions"][name] = summary
+            write_json(output / "run.json", result)
+            print(json.dumps({"phase": name, "changed": summary["changed_edge_count"], "below0.9": summary["edges_below_0.9"],
+                              "above1.1": summary["edges_above_1.1"], "teacher": summary["teacher_spikes_training"],
+                              "responses": responses_line(summary["tests"])}), flush=True)
+        result["weight_reset"] = assemble({cue: [reset_futs[(cue, ph)].result() for ph in phases] for cue in cues})
+    ctx = context(plan_path, output)
+    result["background"] = ctx["background_record"]
+    result["eligible_edges"] = int(len(ctx["edges"]))
+    result["checks"] = {
+        "frozen_weights_unchanged": result["conditions"]["frozen"]["changed_edge_count"] == 0,
+        "frozen_tests_match_baseline": all(result["conditions"]["frozen"]["tests"][k]["sha256"] == baseline[k]["sha256"] for k in baseline),
+        "weight_reset_matches_baseline": all(result["weight_reset"][k]["sha256"] == baseline[k]["sha256"] for k in baseline),
+        "sources_unchanged": all(file_sha256(ROOT / p) == c for p, c in provenance.items()),
+    }
+    result.update(status="complete" if all(result["checks"].values()) else "technical_failure", wall_seconds=time.perf_counter() - started)
+    write_json(output / "run.json", result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("FLYBRAIN_WORKERS", "6")))
+    args = parser.parse_args()
+    output = ROOT / "outputs/conditioning-probe-v2" / (datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8])
+    print(json.dumps({"output": str(output), "workers": args.workers}), flush=True)
+    try:
+        result = run(args.plan.resolve(), output, args.workers)
+    except Exception as error:
+        if output.is_dir():
+            write_json(output / "failure.json", {"error": repr(error)})
+        raise
+    print(json.dumps({"status": result["status"], "wall_seconds": round(result["wall_seconds"]), "checks": result["checks"]}), flush=True)
+    return 0 if result["status"] == "complete" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

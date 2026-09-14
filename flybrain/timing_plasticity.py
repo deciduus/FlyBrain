@@ -34,16 +34,24 @@ class MeasuredTimingPlasticity(CandidateEligibilityPlasticity):
 
     def __init__(self, brain: Any, eligible_edge_indices: np.ndarray, pre_kc_indices: np.ndarray, teacher_index: int,
                  *, eta: float = ETA_PER_PAIR, minimum_fraction: float = 0.1, enabled: bool = True,
-                 bin_ms: float = 5.0) -> None:
+                 bin_ms: float = 5.0, teacher_tonic_hz: float = 0.0) -> None:
         super().__init__(brain, eligible_edge_indices, pre_kc_indices, teacher_index,
                          eta=eta, minimum_fraction=minimum_fraction, enabled=enabled)
         if bin_ms <= 0 or KERNEL_WINDOW_MS % bin_ms:
             raise ValueError("bin_ms must divide the 6 s kernel window")
         self.bin_ms = float(bin_ms)
+        if not math.isfinite(teacher_tonic_hz) or teacher_tonic_hz < 0 or teacher_tonic_hz > 200:
+            raise ValueError("teacher_tonic_hz must lie in [0, 200]")
+        # Declared tonic (resting) teacher rate. The measured kernel (Handler 2019) was obtained with
+        # DAN pulses on top of the cell's own tonic firing, so the rule pairs KC spikes with the teacher's
+        # deviation from that rate: observed count minus the expected tonic count per bin. Zero keeps
+        # the original every-spike pairing.
+        self.teacher_tonic_hz = float(teacher_tonic_hz)
+        self.teacher_tonic_per_bin = self.teacher_tonic_hz * self.bin_ms / 1000.0
         self.window_bins = int(KERNEL_WINDOW_MS / bin_ms)
         # Ring buffers of spike counts for the last 6 s: KC per edge, teacher scalar.
         self.kc_history = np.zeros((self.window_bins, len(self.eligible_edge_indices)), dtype=np.int32)
-        self.teacher_history = np.zeros(self.window_bins, dtype=np.int32)
+        self.teacher_history = np.zeros(self.window_bins, dtype=np.float64)  # tonic-subtracted counts
         self.cursor = 0
         # Kernel sampled at lags of whole bins: K(+lag) for teacher after KC, K(-lag) for teacher before KC.
         lags_ms = np.arange(self.window_bins) * self.bin_ms
@@ -66,21 +74,22 @@ class MeasuredTimingPlasticity(CandidateEligibilityPlasticity):
         self._require_tracked_weights()
         kc_now = np.asarray(spike_counts[self.pre_kc_indices], dtype=np.float64)
         teacher_now = int(spike_counts[self.teacher_index])
+        teacher_signal = float(teacher_now) - self.teacher_tonic_per_bin
         # Lag index j counts bins back from now: history row (cursor - j) mod window.
         order = (self.cursor - np.arange(self.window_bins)) % self.window_bins
         exponent = np.zeros(len(self.eligible_edge_indices), dtype=np.float64)
         pairs = 0
-        if teacher_now > 0:
+        if teacher_signal != 0.0:
             past_kc = self.kc_history[order]                       # rows: lag j = 0..W-1 (lag 0 = this bin, not yet stored)
             weights = self.kernel_teacher_after[1:]                # lag >= 1 bin: teacher after KC
-            exponent += teacher_now * (weights[:, None] * past_kc[1:]).sum(axis=0)
-            exponent += teacher_now * self.kernel_teacher_after[0] * kc_now   # same bin: ISI 0
+            exponent += teacher_signal * (weights[:, None] * past_kc[1:]).sum(axis=0)
+            exponent += teacher_signal * self.kernel_teacher_after[0] * kc_now   # same bin: ISI 0
             pairs += int(teacher_now * (past_kc[1:].sum() + kc_now.sum()))
         if kc_now.any():
             past_teacher = self.teacher_history[order]
             weights = self.kernel_teacher_before[1:]               # lag >= 1 bin: teacher before KC
             exponent += kc_now * float((weights * past_teacher[1:]).sum())
-            pairs += int(kc_now.sum() * past_teacher[1:].sum())
+            pairs += int(kc_now.sum() * np.rint(past_teacher[1:] + self.teacher_tonic_per_bin).sum())
         next_weights = self.current_weights.copy()
         if self.enabled and np.any(exponent != 0.0):
             fraction = np.asarray(next_weights / self.base_weights, dtype=np.float64) * np.exp(np.clip(self.eta * exponent, -700.0, 700.0))
@@ -90,7 +99,7 @@ class MeasuredTimingPlasticity(CandidateEligibilityPlasticity):
                 raise ValueError("plastic weight update would become nonfinite")
         # Store this bin, then advance.
         self.kc_history[self.cursor] = spike_counts[self.pre_kc_indices]
-        self.teacher_history[self.cursor] = teacher_now
+        self.teacher_history[self.cursor] = teacher_signal
         self.cursor = (self.cursor + 1) % self.window_bins
         if self.enabled and np.any(exponent != 0.0):
             self.brain.weight[self.eligible_edge_indices] = next_weights

@@ -192,7 +192,8 @@ def run(plan_path: Path, output: Path) -> dict:
         configured = model.weight.copy()
         if rule_name == "measured_timing":
             rule = MeasuredTimingPlasticity(model, edges, pres, teacher, minimum_fraction=plan["minimum_fraction"],
-                                            enabled=arm["learning"], bin_ms=float(dt))
+                                            enabled=arm["learning"], bin_ms=float(dt),
+                                            teacher_tonic_hz=float(plan.get("teacher_tonic_hz", 0.0)))
         else:
             rule = CandidateEligibilityPlasticity(model, edges, pres, teacher, eta=plan["eta"],
                                                   minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"])
