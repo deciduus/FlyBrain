@@ -26,6 +26,7 @@ from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain, write_json
 from flybrain.conditioning import CandidateEligibilityPlasticity
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.event_plasticity import MeasuredEventPlasticity
 from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 
@@ -106,8 +107,8 @@ def run(plan_path: Path, output: Path) -> dict:
             if peak == float(plan["peak_rate_hz"]):
                 write_json(output / f"cue-{cue}-series.json", {k: v for k, v in record.items() if not hasattr(v, "shape")})
     rule_name = plan.get("rule", "candidate_eligibility")
-    if rule_name not in ("candidate_eligibility", "measured_timing"):
-        raise ValueError("rule must be candidate_eligibility or measured_timing")
+    if rule_name not in ("candidate_eligibility", "measured_timing", "measured_event"):
+        raise ValueError("rule must be candidate_eligibility, measured_timing or measured_event")
     teacher_vector = np.zeros(n, dtype=np.float32)
     teacher_vector[teacher] = plan["teacher_current"]
     probe_ids = np.asarray(NativeBrain(graph).ids)
@@ -146,7 +147,7 @@ def run(plan_path: Path, output: Path) -> dict:
             for phase in phases:
                 model, damping, _ = fresh_brain()
                 if state_path is not None:
-                    if rule_name == "measured_timing":
+                    if rule_name in ("measured_timing", "measured_event"):
                         restore_weights(model, state_path)
                     else:
                         restored = CandidateEligibilityPlasticity.import_state(model, state_path)
@@ -190,7 +191,10 @@ def run(plan_path: Path, output: Path) -> dict:
         layout = layouts[name]
         model, damping, config_record = fresh_brain()
         configured = model.weight.copy()
-        if rule_name == "measured_timing":
+        if rule_name == "measured_event":
+            rule = MeasuredEventPlasticity(model, edges, pres, teacher, event_threshold=float(plan["event_threshold"]),
+                                           minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"], bin_ms=float(dt))
+        elif rule_name == "measured_timing":
             rule = MeasuredTimingPlasticity(model, edges, pres, teacher, minimum_fraction=plan["minimum_fraction"],
                                             enabled=arm["learning"], bin_ms=float(dt),
                                             teacher_tonic_hz=float(plan.get("teacher_tonic_hz", 0.0)))

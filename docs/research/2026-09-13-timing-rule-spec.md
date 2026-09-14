@@ -70,3 +70,23 @@ unpaired, no teacher current) on the declared calibrated brain with odor
 cues. Predictions before the run: forward depresses A only; backward
 potentiates A; unpaired and no-teacher-current change A by less than the
 noise band; B unchanged in every arm within noise.
+
+
+## Rule 3: measured event rule (declared 2026-09-14, before conditioning v11)
+
+Evidence (docs/research/2026-09-14-dan-dose-plasticity.md): Handler 2019 measured the kernel per pairing of an odor with a
+five-pulse DAN burst; tonic PPL1 firing (20 spikes/s in vivo, Huang 2024) does not potentiate naive synapses and its only
+measured plastic effect is slow relaxation toward baseline (Berry 2012, 2018) over tens of minutes; depression saturates at
+the smallest dose tested (Hige 2015). Rule 2 applied the kernel per DAN spike; with a tonic teacher its net-positive integral
+potentiates every active synapse (conditioning v7, v9), which the fly does not show.
+
+Rule 3 (`flybrain/event_plasticity.py`):
+- Teacher event: a sliding 100 ms window (Handler pulse length) in which the teacher's spike count exceeds the largest
+  sliding 100 ms count seen in 12 s of rest on the same brain. Events do not overlap.
+- Forward: at an event, each KC that spiked within the last 6 s is credited once: weight x (1 + change(lag))^(1/5), lag =
+  event time minus the KC's most recent spike.
+- Backward: at a KC spike within 6 s after an event, credited once per (KC, event): weight x (1 + change(-lag))^(1/5).
+- change(ISI) is the Handler 2019 Fig. 2E curve as measured (-0.85 at 0, +1.55 at -1.2 s), so five events at one ISI
+  reproduce one measured pairing. Fractions are clamped to [0.1, 2.0]; the floor stands in for measured saturation.
+- Omitted, declared: the slow tonic relaxation toward baseline (30 min scale, outside a 30 s protocol); the response-to-weight
+  mapping is taken as proportional, as in rule 2.

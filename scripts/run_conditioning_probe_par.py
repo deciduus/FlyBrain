@@ -31,6 +31,7 @@ from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import file_sha256, import_native_brain, write_json
 from flybrain.conditioning import CandidateEligibilityPlasticity
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.event_plasticity import MeasuredEventPlasticity
 from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 from scripts.run_conditioning_probe_v2 import trial_layout
@@ -135,7 +136,7 @@ def test_job(plan_path: Path, output: Path, label: str, cue: str, phase: float, 
     model, damping, _ = fresh_brain(c)
     if state_name is not None:
         state_path = output / f"{state_name}-plastic-state.npz"
-        if c["rule_name"] == "measured_timing":
+        if c["rule_name"] in ("measured_timing", "measured_event"):
             restore_weights(model, state_path)
         else:
             restored = CandidateEligibilityPlasticity.import_state(model, state_path)
@@ -165,7 +166,10 @@ def train_job(plan_path: Path, output: Path, name: str) -> dict:
     layout = trial_layout(plan, arm)
     model, damping, config_record = fresh_brain(c)
     configured = model.weight.copy()
-    if c["rule_name"] == "measured_timing":
+    if c["rule_name"] == "measured_event":
+        rule = MeasuredEventPlasticity(model, c["edges"], c["pres"], c["teacher"], event_threshold=float(plan["event_threshold"]),
+                                       minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"], bin_ms=float(c["dt"]))
+    elif c["rule_name"] == "measured_timing":
         rule = MeasuredTimingPlasticity(model, c["edges"], c["pres"], c["teacher"], minimum_fraction=plan["minimum_fraction"],
                                         enabled=arm["learning"], bin_ms=float(c["dt"]),
                                         teacher_tonic_hz=float(plan.get("teacher_tonic_hz", 0.0)))
@@ -248,8 +252,8 @@ def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> di
     if not phases or any(x <= 10 or x > 200 for x in phases):
         raise ValueError("test_peak_rates_hz must be within the source ORN range")
     rule_name = plan.get("rule", "candidate_eligibility")
-    if rule_name not in ("candidate_eligibility", "measured_timing"):
-        raise ValueError("rule must be candidate_eligibility or measured_timing")
+    if rule_name not in ("candidate_eligibility", "measured_timing", "measured_event"):
+        raise ValueError("rule must be candidate_eligibility, measured_timing or measured_event")
     cues = plan["test_cues"]
     started = time.perf_counter()
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
