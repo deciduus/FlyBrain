@@ -34,7 +34,8 @@ ODOR_SCALE = 10.0
 ODOR_DRIVE = 12.0
 BASE_AMP = 1.0
 TURN_GAIN = 0.9
-CONTACT_MM = 4.0           # within this, the proboscis reaches the sugar and can taste
+CONTACT_MM = 7.0           # sugar-drop extent plus the fly's antennal/tarsal reach: taste fires within this
+APPROACH_MM = 14.0         # within this the fly slows to land on the source instead of orbiting it
 TASTE_CURRENT = 25.0       # current into the gustatory sugar neurons on contact
 SATIATION_TAU = 0.25       # s, how fast the walk stops once tasting
 
@@ -110,8 +111,10 @@ def main() -> int:
             counts, _ = damping.step_with_current(drive, BRAIN_BIN_MS)
             pl += int(counts[pnL].sum()); pr += int(counts[pnR].sum()); sug += int(counts[sugar].sum())
         turn = TURN_GAIN * (pl - pr) / (pl + pr + 1e-6)
+        # slow to land on the source instead of orbiting it (proximity brake)
+        approach = float(np.clip(dist / APPROACH_MM, 0.25, 1.0))
         # satiation: once the sugar neurons are tasting, the walk drive decays to a stop (feeding)
-        target = 0.0 if (tasting and sug > 0) else BASE_AMP
+        target = 0.0 if (tasting and sug > 0) else BASE_AMP * approach
         if tasting and sug > 0 and tasted_at is None:
             tasted_at = round(wnd * CONTROL_MS / 1000, 2)
         drive_state = alpha_sat * drive_state + (1 - alpha_sat) * target
