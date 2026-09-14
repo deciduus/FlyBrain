@@ -67,6 +67,8 @@ def run(plan_path: Path, output: Path) -> dict:
     per_cell = {f"{name}_{side}": [] for name, side in plan.get("readout_cells", [])}
     started = time.perf_counter()
     all_counts = np.zeros((windows, int(model.n)), dtype=np.int32)  # every cell, every window
+    readout_index = np.concatenate([cells for cells in readout.values()]) if readout else np.zeros(0, dtype=np.int64)
+    readout_bins = np.zeros((windows * window, len(readout_index)), dtype=np.int32)  # readout cells, every bin
     for w in range(windows):
         acc = np.zeros(int(model.n), dtype=np.int64)
         for b in range(window):
@@ -77,6 +79,8 @@ def run(plan_path: Path, output: Path) -> dict:
                     step_drive = np.ascontiguousarray(odor[1][row] + background, dtype=np.float32)
             observed, _ = damping.step_with_current(step_drive, dt)
             acc += observed
+            if len(readout_index):
+                readout_bins[w * window + b] = observed[readout_index]
         seconds = plan["window_ms"] / 1000.0
         all_counts[w] = acc
         for name, cells in groups.items():
@@ -92,7 +96,8 @@ def run(plan_path: Path, output: Path) -> dict:
               "background": background_record, "rates_hz_per_window": per_window, "readout_hz_per_window": per_cell,
               "window_ms": plan["window_ms"], "duration_ms": plan["duration_ms"], "provenance": provenance,
               "wall_seconds": time.perf_counter() - started, "status": "complete"}
-    np.savez_compressed(output / "counts.npz", window_counts=all_counts)
+    np.savez_compressed(output / "counts.npz", window_counts=all_counts, readout_index=readout_index, readout_bins=readout_bins,
+                        readout_names=np.array([f"{n}_{s}" for (n, s), cells in readout.items() for _ in cells]))
     write_json(output / "run.json", result)
     return result
 
