@@ -27,6 +27,7 @@ from flybrain.brain_probe import array_sha256, file_sha256, import_native_brain,
 from flybrain.conditioning import CandidateEligibilityPlasticity
 from flybrain.odor_world import ReceptorIndex, pulse_current_series
 from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
+from scripts.probe_olfactory_route import background_currents, load_annotations
 
 
 def trial_layout(plan: dict, arm: dict) -> dict:
@@ -109,7 +110,10 @@ def run(plan_path: Path, output: Path) -> dict:
         raise ValueError("rule must be candidate_eligibility or measured_timing")
     teacher_vector = np.zeros(n, dtype=np.float32)
     teacher_vector[teacher] = plan["teacher_current"]
-    zero = np.zeros(n, dtype=np.float32)
+    probe_ids = np.asarray(NativeBrain(graph).ids)
+    types_all, _, classes_all = load_annotations(ROOT, probe_ids)
+    background, background_record = background_currents(config, n, types_all, classes_all, receptors)
+    zero = np.ascontiguousarray(background, dtype=np.float32)  # resting drive is present in every bin
     selected = np.concatenate((np.unique(pres), [teacher, mbon])).astype(np.int64)
     onset_bin = plan["odor_onset_ms"] // dt
     response_end = (plan["odor_onset_ms"] + plan["odor_duration_ms"] + 200) // dt
@@ -124,7 +128,7 @@ def run(plan_path: Path, output: Path) -> dict:
         vectors = series[(cue, float(plan["peak_rate_hz"]) if phase is None else phase)]
         total = lead_bins + len(vectors)
         for row in range(total):
-            drive = zero if row < lead_bins else vectors[row - lead_bins]
+            drive = zero if row < lead_bins else vectors[row - lead_bins] + background
             if teacher_mask[row]:
                 drive = drive + teacher_vector
             observed, _ = damping.step_with_current(np.ascontiguousarray(drive, dtype=np.float32), dt)
@@ -175,6 +179,7 @@ def run(plan_path: Path, output: Path) -> dict:
     baseline = test_cues("baseline")
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
               "cue_types": cue_types, "rule": rule_name, "test_peak_rates_hz": phases, "eligible_edges": int(len(edges)),
+              "background": background_record,
               "baseline": baseline, "conditions": {}, "provenance": provenance}
     write_json(output / "run.json", result)
     print(json.dumps({"phase": "baseline", "responses": {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in baseline.items()},
