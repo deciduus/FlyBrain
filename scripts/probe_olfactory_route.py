@@ -185,6 +185,31 @@ def pn_to_eln_edges(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarr
     return np.flatnonzero((classes == "ALPN")[sources] & eln[post])
 
 
+def audited_edge_sets(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.ndarray, classes: np.ndarray, types: np.ndarray) -> dict:
+    """Edge sets named in docs/research/2026-09-13-al-class-pairs.md.
+
+    pn_pn_heterotypic: PN-to-PN edges between different glomeruli (type prefix before
+    the first underscore differs); paired recordings find transmission only between
+    sister PNs (Kazama and Wilson 2009). glu_ln_to_pn: glutamatergic LN-to-PN edges,
+    zero unitary connections in 65 pairs (Liu and Wilson 2013). eln_to_iln: cholinergic
+    LN onto GABAergic LN, measured coupling far weaker than the graph (Yaksi 2010).
+    """
+    import pyarrow.feather as feather
+    nt_frame = feather.read_table(root / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+    consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"].fillna("missing").astype(str).to_numpy()
+    sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+    pn = classes == "ALPN"
+    glom = np.array([t.split("_")[0] if t else "" for t in types])
+    pn_pn = pn[sources] & pn[post]
+    hetero = pn_pn & (glom[sources] != glom[post])
+    ln = classes == "ALLN"
+    glu_ln = ln & (consensus == "glutamate")
+    eln = ln & (consensus == "acetylcholine")
+    iln = ln & (consensus == "gaba")
+    return {"pn_pn_heterotypic": np.flatnonzero(hetero), "pn_pn_sister": np.flatnonzero(pn_pn & ~hetero),
+            "glu_ln_to_pn": np.flatnonzero(glu_ln[sources] & pn[post]), "eln_to_iln": np.flatnonzero(eln[sources] & iln[post])}
+
+
 def orn_outgoing_edges(ids: np.ndarray, ptr: np.ndarray, classes: np.ndarray) -> np.ndarray:
     """All outgoing edges of class olfactory cells (ORN terminals)."""
     sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
@@ -277,6 +302,11 @@ def run(plan_path: Path, output: Path) -> dict:
     if pn_eln_weight is not None:
         graph_arrays = np.load(graph)
         pn_eln_edges = pn_to_eln_edges(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes)
+    audited = plan.get("audited_edges")
+    audited_sets = {}
+    if audited is not None:
+        graph_arrays = np.load(graph)
+        audited_sets = audited_edge_sets(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, types)
     modulator_zero = bool(plan.get("modulator_fast_weight_zero", False))
     mod_edges = np.zeros(0, dtype=np.int64)
     if modulator_zero:
@@ -373,6 +403,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "slow_inhibition": slow_plan, "slow_edges": int(len(slow_edges)),
               "modulator_fast_weight_zero": modulator_zero, "modulator_edges": int(len(mod_edges)),
               "pn_to_eln_weight": pn_eln_weight, "pn_to_eln_edges": int(len(pn_eln_edges)),
+              "audited_edges": audited, "audited_edge_counts": {k: int(len(v)) for k, v in audited_sets.items()},
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
@@ -406,6 +437,8 @@ def run(plan_path: Path, output: Path) -> dict:
             model.weight[mod_edges] = np.float32(0.0)
         if len(pn_eln_edges):
             model.weight[pn_eln_edges] = np.float32(float(pn_eln_weight))
+        for key, value in (audited or {}).items():
+            model.weight[audited_sets[key]] = np.float32(float(value))
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
