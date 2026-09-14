@@ -29,11 +29,13 @@ def _rules():
             slow_inhibition_edges, modulator_edges, adaptation_by_class, orn_outgoing_edges, pn_to_eln_edges, audited_edge_sets)
 
 
-def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple[Damping, dict[str, Any]]:
+def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path, *, damping_class: type = Damping) -> tuple[Damping, dict[str, Any]]:
     """Apply weight rules, damping, gap coupling and slow inhibition from a plan to ``model``.
 
     Returns the Damping object that must be used to step the brain, and a record
-    of what was applied (edge counts, parameters). Sign variants other than
+    of what was applied (edge counts, parameters). ``damping_class`` selects the
+    kernel wrapper (the CPU Damping by default; DampingGPU steps the same model
+    on the GPU with the same declarations). Sign variants other than
     ``source`` and weight scales other than 1.0 are rejected here on purpose: the
     declared configuration uses neither.
     """
@@ -92,7 +94,7 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         edges = mod_rule(ROOT, ids, ptr)
         model.weight[edges] = np.float32(0.0)
         record["modulator_fast_weight_zero"] = {"edges": int(len(edges))}
-    damping = Damping(model, **plan["damping"])
+    damping = damping_class(model, **plan["damping"])  # Damping, or flybrain.damped_gpu.DampingGPU (same interface)
     if plan.get("gap_coupling") is not None:
         arrays = gap_rule(ROOT, ids, ptr, post, classes, plan["gap_coupling"])
         record["gap"] = damping.set_gap_junctions(*arrays)
