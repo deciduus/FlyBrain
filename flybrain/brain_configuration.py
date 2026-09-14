@@ -38,8 +38,9 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
     declared configuration uses neither.
     """
     eln_eln_rule, eln_pn_rule, gap_rule, load_annotations, slow_rule, mod_rule, adapt_rule, orn_out_rule, pn_eln_rule, audited_rule = _rules()
-    if plan.get("sign_variant", "source") != "source" or list(plan.get("weight_scales", [1.0])) != [1.0]:
-        raise ValueError("configure_brain supports only source signs and weight scale 1.0")
+    sign_variant = plan.get("sign_variant", "source")
+    if sign_variant not in ("source", "unclear_alln_negative") or list(plan.get("weight_scales", [1.0])) != [1.0]:
+        raise ValueError("configure_brain supports source signs or unclear_alln_negative, and weight scale 1.0")
     if plan.get("damping") is None:
         raise ValueError("configuration plan has no damping block")
     ids = np.asarray(model.ids)
@@ -47,6 +48,18 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
     ptr, post = graph["ptr"], graph["post"]
     types, _, classes = load_annotations(ROOT, ids)
     record: dict[str, Any] = {"plan_keys": sorted(plan)}
+    if sign_variant == "unclear_alln_negative":
+        import pyarrow.feather as feather
+        from doom.transmitters import transmitter_signs
+        nt_frame = feather.read_table(ROOT / ".runtime/brain/data/neurotransmitters.feather").to_pandas()
+        consensus = nt_frame.set_index("body").reindex(ids)["consensus_nt"]
+        _, uncertain = transmitter_signs(consensus)
+        sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+        flip = np.flatnonzero((uncertain & (classes == "ALLN"))[sources])
+        if not np.all(model.weight[flip] > 0):
+            raise ValueError("unclear-LN edges are expected to be positive in the source graph")
+        model.weight[flip] *= np.float32(-1.0)
+        record["sign_variant"] = {"name": sign_variant, "flipped_edges": int(len(flip))}
     edge_rule = plan.get("edge_rule")
     if edge_rule is not None:
         weight = float(edge_rule["weight"]) if isinstance(edge_rule, dict) else 0.0
