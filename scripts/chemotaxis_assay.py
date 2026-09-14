@@ -118,6 +118,12 @@ def main() -> int:
     path = out / (time.strftime("%Y%m%dT%H%M%SZ") + "-chemotaxis.mp4")
     imageio.mimsave(path, frames, fps=int(1000 / CONTROL_MS), quality=6, macro_block_size=8)
     log(f"chemotaxis assay: closed {reached:+.1f} mm toward sugar ({start_dist:.0f}->{dist_trace[-1]:.0f})", kind="body")
+    try:
+        from flybrain.runlog import result
+        result("Chemotaxis: brain steers to sugar", clip=f"walk-learning/clips/{path.name}",
+               closest=f"{min(dist_trace):.0f}mm", start=f"{start_dist:.0f}mm")
+    except Exception:
+        pass
     print(f"distance to sugar: {dist_trace[0]} -> {dist_trace[-1]} mm (closed {reached:+.1f})")
     print(f"trace: {dist_trace}")
     print("saved", path)

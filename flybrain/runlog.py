@@ -29,6 +29,37 @@ def log(event: str, kind: str = "backend", **detail) -> None:
         pass
 
 
+_RESULTS = Path(__file__).resolve().parents[1] / "outputs" / "walk-learning" / "results.jsonl"
+
+
+def result(title: str, clip: str = "", **metrics) -> None:
+    """Record a finished experiment with an optional clip and headline metrics, for the dashboard."""
+    try:
+        _RESULTS.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"ts": time.time(), "clock": time.strftime("%H:%M:%S"), "title": title, "clip": clip, "metrics": metrics}
+        with open(_RESULTS, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+        if _RESULTS.stat().st_size > 200_000:
+            lines = _RESULTS.read_text(encoding="utf-8").splitlines()[-100:]
+            _RESULTS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def results(n: int = 12) -> list[dict]:
+    try:
+        lines = _RESULTS.read_text(encoding="utf-8").splitlines()[-n:]
+        out = []
+        for ln in lines:
+            try:
+                out.append(json.loads(ln))
+            except Exception:
+                continue
+        return list(reversed(out))
+    except Exception:
+        return []
+
+
 def tail(n: int = 24) -> list[dict]:
     try:
         lines = _LOG.read_text(encoding="utf-8").splitlines()[-n:]

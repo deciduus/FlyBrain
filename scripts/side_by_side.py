@@ -132,6 +132,8 @@ def main() -> int:
     try:
         from flybrain.runlog import log
         log("side-by-side: proper walker vs brain-driven fly rendered", kind="body", clip=str(path.name))
+        from flybrain.runlog import result
+        result("Side by side: proper walker vs brain-driven", clip=f"walk-learning/clips/{path.name}")
     except Exception:
         pass
     print("saved", path)

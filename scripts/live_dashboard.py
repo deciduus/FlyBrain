@@ -95,7 +95,17 @@ def _scan():
         else:
             recent.append(s)
     return {"active": active, "recent": recent[:8], "activity": _activity(),
-            "walk": _walk(), "ts": time.strftime("%H:%M:%S")}
+            "walk": _walk(), "results": _results(), "ts": time.strftime("%H:%M:%S")}
+
+
+def _results():
+    try:
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from flybrain.runlog import results
+        return results(10)
+    except Exception:
+        return []
 
 
 def _walk():
@@ -178,6 +188,7 @@ a{color:var(--sensory)}
   <div class=legend id=legend hidden></div>
 </div>
 
+<div class=feed><h3>Experiments &amp; clips</h3><div id=results></div></div>
 <div class=feed><h3>Sessions</h3><div id=hist></div></div>
 <div class=feed><h3>Activity</h3><div id=activity></div></div>
 </div>
@@ -223,6 +234,13 @@ function tick(){
       +(s.best_clip?' \u00b7 <a href="/clip/'+s.best_clip+'" target=_blank>clip</a>':'')+'</span>'
       +'<span class=st>'+(s.session||'').slice(9,15)+'</span></div>').join('')
       : '<div class=row><span class=desc style="color:var(--quiet)">no sessions yet</span></div>');
+    const res=d.results||[];
+    setHTML($('#results'), res.length ? res.map(r=>{
+      const mt=Object.entries(r.metrics||{}).slice(0,3).map(([k,v])=>k+' '+v).join(' · ');
+      return '<div class=row><span class="tag o">'+(r.clock||'')+'</span>'
+        +'<span class=desc>'+r.title+(mt?' <small>'+mt+'</small>':'')
+        +(r.clip?' · <a href="/clip/'+r.clip.replace(/^.*walk-learning\//,'walk-learning/')+'" target=_blank>watch</a>':'')+'</span></div>';
+    }).join('') : '<div class=row><span class=desc style="color:var(--quiet)">no experiment clips yet</span></div>');
     const act=d.activity||[], kc={run:'c',gait:'o',body:'o',brain:'r',result:'c'};
     setHTML($('#activity'), act.length ? act.slice(0,12).map(a=>'<div class=row><span class="tag '+(kc[a.kind]||'r')+'">'+(a.clock||'')+'</span>'
       +'<span class=desc>'+a.event+'</span></div>').join('')
