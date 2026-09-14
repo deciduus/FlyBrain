@@ -93,10 +93,16 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         model.weight[edges] = np.float32(0.0)
         record["modulator_fast_weight_zero"] = {"edges": int(len(edges))}
     if plan.get("afferent_input_zero") is not None:
-        target_classes = list(plan["afferent_input_zero"]["classes"])
-        edges = np.flatnonzero(np.isin(classes, target_classes)[post])
+        spec = plan["afferent_input_zero"]
+        sel = np.isin(classes, list(spec.get('classes', [])))
+        if spec.get('superclasses'):
+            import pyarrow.feather as _feather
+            _frame = _feather.read_table(ROOT / '.runtime/brain/data/annotations.feather').to_pandas().set_index('bodyId').reindex(ids)
+            sel |= np.isin(_frame['superclass'].fillna('').astype(str).to_numpy(), list(spec['superclasses']))
+        edges = np.flatnonzero(sel[post])
         model.weight[edges] = np.float32(0.0)
-        record["afferent_input_zero"] = {"classes": target_classes, "edges": int(len(edges))}
+        record["afferent_input_zero"] = {"classes": list(spec.get("classes", [])), "superclasses": list(spec.get("superclasses", [])),
+                                         "cells": int(sel.sum()), "edges": int(len(edges))}
     damping = Damping(model, **plan["damping"])
     if plan.get("gap_coupling") is not None:
         arrays = gap_rule(ROOT, ids, ptr, post, classes, plan["gap_coupling"])

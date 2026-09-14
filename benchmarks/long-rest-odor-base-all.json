@@ -1,0 +1,67 @@
+{
+  "schema": "flybrain.long_rest.v1",
+  "brain_configuration": "benchmarks/olfactory-route-rest-afferent-all.json",
+  "question": "Which cells enter a persistent high state with PPL101 after one cue-A odor on the afferent lobe, with base weights versus the forward-arm potentiated weights from conditioning v9?",
+  "source_basis": "Targets: PPL1-gamma1pedc rest 20.1 +/- 1.0 spikes/s in vivo (Huang 2024, doi:10.1038/s41586-024-07819-w); MBON-gamma1pedc rest 5 to 10 Hz (Hige 2015, graphical); PN 3 to 5 Hz; KC near 0 (docs/research/2026-09-13-whole-brain-targets.md).",
+  "step_ms": 5,
+  "window_ms": 500,
+  "duration_ms": 10000,
+  "classes": [
+    "ALPN",
+    "Kenyon_Cell",
+    "ALLN",
+    "MBON",
+    "olfactory"
+  ],
+  "types": [
+    "PPL101",
+    "MBON11",
+    "APL",
+    "CRE027",
+    "SMP026",
+    "AVLP563",
+    "CRE072",
+    "MBON29",
+    "CRE050",
+    "MBON05",
+    "OA-VPM3",
+    "DPM",
+    "LHPV3c1",
+    "GNG016",
+    "GNG087",
+    "GNG321",
+    "PhG13",
+    "LB1e",
+    "MNad06"
+  ],
+  "readout_cells": [
+    [
+      "PPL101",
+      "L"
+    ],
+    [
+      "PPL101",
+      "R"
+    ],
+    [
+      "MBON11",
+      "L"
+    ],
+    [
+      "MBON11",
+      "R"
+    ]
+  ],
+  "predictions_before_run": [
+    "with base weights the teacher returns to rest after the odor",
+    "with the forward-arm weights the MBON11 burst no longer ignites the gnathal ganglion; the teacher returns to rest; if it does not, the remaining loop is intrinsic"
+  ],
+  "boundary": "Resting drive only; no odor; no teacher current; no plasticity. Rates are class means per 500 ms window.",
+  "odor": {
+    "orn_type": "ORN_VA6",
+    "start_ms": 2000,
+    "onset_ms": 0,
+    "duration_ms": 1000,
+    "peak_rate_hz": 68.0
+  }
+}
