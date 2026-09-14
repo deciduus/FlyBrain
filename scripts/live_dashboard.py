@@ -156,163 +156,78 @@ border:1px solid var(--line);border-radius:10px;padding:11px 14px}
 .vitals{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .vit{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 13px}
 .vit .n{font-family:Fraunces,serif;font-size:20px;font-weight:600}.vit .l{font-size:11px;color:var(--soft)}
-.feed{margin-top:30px}.feed h3{font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:12px;color:var(--quiet);font-weight:500}
-.row{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--line)}
+.feed{margin-top:24px}.feed h3{font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:12px;color:var(--quiet);font-weight:500;margin:0 0 6px}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line)}
 .tag{font-family:var(--mono);font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid var(--line);color:var(--soft)}
 .tag.c{color:var(--learned)}.tag.r{color:var(--sensory)}.tag.o{color:var(--teacher)}
-.row .desc{font-size:14px;color:var(--ink)}.row .desc small{color:var(--quiet);font-family:var(--mono)}
-.st{font-family:var(--mono);font-size:12px}.st.ok{color:var(--good)}.st.run{color:var(--teacher)}
-.legend{font-family:var(--mono);font-size:11.5px;color:var(--quiet);margin-top:8px}
+.row .desc{font-size:13.5px;color:var(--ink)}.row .desc small{color:var(--quiet);font-family:var(--mono)}
+.st{font-family:var(--mono);font-size:12px;color:var(--quiet)}
+.legend{font-family:var(--mono);font-size:11.5px;color:var(--quiet);margin-top:10px}
+video{width:100%;max-width:440px;border-radius:10px;border:1px solid var(--line);background:#000;display:block}
+a{color:var(--sensory)}
 </style></head><body><div class=wrap>
-<div class=head><div><div class=eyebrow>Virtual fly &middot; run monitor</div><h1>FlyBrain Live</h1></div>
+<div class=head><div><div class=eyebrow>Virtual fly &middot; live</div><h1>FlyBrain Live</h1></div>
 <div class=rec><span class=dot id=dot></span><span id=clock>&mdash;</span></div></div>
-<div id=now></div>
-<div id=walk></div>
-<div class=feed><h3>Backend activity &middot; live</h3><div id=activity></div></div>
-<div class=feed><h3>Recent runs</h3><div id=feed></div></div>
+
+<div class=now id=hero>
+  <div class=eyebrow id=eye>waiting</div>
+  <h2 id=title>Waiting for a run</h2>
+  <div class=meta id=meta></div>
+  <div style="margin-top:14px"><video id=fly autoplay loop muted playsinline hidden></video></div>
+  <div id=curve style="margin-top:14px"></div>
+  <div class=legend id=legend hidden></div>
+</div>
+
+<div class=feed><h3>Sessions</h3><div id=hist></div></div>
+<div class=feed><h3>Activity</h3><div id=activity></div></div>
 </div>
 <script>
-const $=s=>document.querySelector(s), MAXA=36;
-function bar(v){return v==null?0:Math.max(1,Math.min(100,v/MAXA*100));}
-function armRow(a){
-  const done=a.done, key=a.name==="forward";
-  return `<div class="arm ${done?'':'pending'} ${key?'key':''}">
-    <div class=nm>${a.name}</div>
-    <div class=track>${done?`<span class=ba style="width:${bar(a.A)}%"></span><span class=bb style="width:${bar(a.B)}%"></span>`:''}</div>
-    <div class=val>${done?`A ${a.A.toFixed(0)} &middot; B ${a.B.toFixed(0)}`:'<span class=spin></span> waiting'}</div></div>`;
-}
-function renderNow(a){
-  const el=$("#now");
-  if(!a){el.className="now idle";el.innerHTML="<div class=eyebrow>idle</div><h2>No run in flight</h2><div class=meta>Start a probe and it appears here live.</div>";return;}
-  if(a.kind==="conditioning"){
-    const live=a.live;
-    el.className="now";
-    el.innerHTML=`<div class=eyebrow>${live?'now running':'last run'} &middot; conditioning</div>
-      <h2>${a.cue_a} vs ${a.cue_b}${live?' &nbsp;<span class=spin></span>':''}</h2>
-      <div class=meta><span>${a.rule}</span><span>arms ${a.progress[0]}/${a.progress[1]}</span>
-        ${a.baseline?`<span>baseline A ${a.baseline.A} &middot; B ${a.baseline.B}</span>`:''}
-        ${a.workers?`<span>${a.workers} workers${a.gpu?` +${a.gpu} gpu`:''}</span>`:''}${a.wall?`<span>${a.wall}s</span>`:''}</div>
-      <div class=arms>${a.arms.map(armRow).join('')}</div>
-      <div class=legend>bars: read-out response to odor A (bright) and B (dim), shorter = more forgotten</div>`;
-  } else if(a.kind==="long-rest"){
-    const v=a.vitals||{};
-    const cell=(k,l)=>v[k]==null?'':`<div class=vit><span class=n>${v[k]}</span><span class=l>${l} Hz</span></div>`;
-    el.className="now";
-    el.innerHTML=`<div class=eyebrow>${a.live?'now running':'last run'} &middot; resting vitals</div>
-      <h2>Brain at rest${a.live?' &nbsp;<span class=spin></span>':''}</h2>
-      <div class=meta><span>window ${a.windows}</span>${a.wall?`<span>${a.wall}s</span>`:''}</div>
-      <div class=vitals>${cell('olfactory','receptors')}${cell('ALPN','projection')}${cell('Kenyon_Cell','Kenyon')}${cell('PPL101','teacher')}${cell('MBON11','read-out')}${cell('all','whole brain')}</div>`;
-  } else { el.className="now";el.innerHTML=`<div class=eyebrow>now running</div><h2>${a.kind} run</h2><div class=meta>${a.id}</div>`; }
-}
-function renderFeed(list){
-  $("#feed").innerHTML=list.map(a=>{
-    const tag=a.kind==="conditioning"?'c':a.kind==="long-rest"?'r':'o';
-    let desc="";
-    if(a.kind==="conditioning"){const f=(a.arms||[]).find(x=>x.name==="forward");
-      desc=`${a.cue_a} vs ${a.cue_b} <small>${f&&f.done?`forward A&rarr;${f.A.toFixed(0)}`:''}</small>`;}
-    else if(a.kind==="long-rest"){const v=a.vitals||{};desc=`rest <small>KC ${v.Kenyon_Cell??'?'} &middot; teacher ${v.PPL101??'?'} Hz</small>`;}
-    else desc=`olfactory screen`;
-    const ok=(a.status==="complete");
-    return `<div class=row><span class="tag ${tag}">${a.kind}</span>
-      <span class=desc>${desc}</span>
-      <span class="st ${ok?'ok':'run'}">${ok?'done':(a.status||'')}${a.wall?` &middot; ${a.wall}s`:''}</span></div>`;
-  }).join('')||"<div class=row><span class=desc style=color:var(--quiet)>no runs yet</span></div>";
-}
-function renderActivity(list){
-  const el=$("#activity");
-  if(!list||!list.length){el.innerHTML="<div class=row><span class=desc style=color:var(--quiet)>no backend activity logged yet</span></div>";return;}
-  const kc={brain:'r',run:'c',body:'o',gait:'o',result:'c',note:'r'};
-  el.innerHTML=list.map(a=>{
-    const dt=a.detail||{}; const bits=Object.entries(dt).slice(0,4).map(([k,v])=>`${k} ${v}`).join(' &middot; ');
-    return `<div class=row><span class="tag ${kc[a.kind]||'r'}">${a.clock||''}</span>
-      <span class=desc>${a.event}${bits?` <small>${bits}</small>`:''}</span>
-      <span class="st" style=color:var(--quiet)>${a.kind||''}</span></div>`;
-  }).join('');
-}
+const $=s=>document.querySelector(s);
+let curClip=null;
 function spark(arr,w,h){
   if(!arr||!arr.length) return "";
-  const mx=Math.max(1,...arr.map(Math.abs)); const n=arr.length;
-  const pts=arr.map((v,i)=>`${(i/(Math.max(1,n-1)))*w},${h/2 - (v/mx)*(h/2-3)}`).join(" ");
-  const zero=h/2;
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-    <line x1="0" y1="${zero}" x2="${w}" y2="${zero}" stroke="var(--line)" stroke-width="1"/>
-    <polyline points="${pts}" fill="none" stroke="var(--learned)" stroke-width="2" stroke-linejoin="round"/>
-    ${arr.map((v,i)=>`<circle cx="${(i/Math.max(1,n-1))*w}" cy="${zero-(v/mx)*(zero-3)}" r="2.4" fill="${v>=0?'var(--good)':'var(--teacher)'}"/>`).join("")}</svg>`;
+  const mx=Math.max(1,...arr.map(Math.abs)),n=arr.length,z=h/2;
+  const pts=arr.map((v,i)=>`${(i/Math.max(1,n-1))*w},${z-(v/mx)*(z-3)}`).join(" ");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="max-width:100%">
+   <line x1=0 y1=${z} x2=${w} y2=${z} stroke="var(--line)"/>
+   <polyline points="${pts}" fill=none stroke="var(--learned)" stroke-width=2 stroke-linejoin=round/>
+   ${arr.map((v,i)=>`<circle cx=${(i/Math.max(1,n-1))*w} cy=${z-(v/mx)*(z-3)} r=2.4 fill="${v>=0?'var(--good)':'var(--teacher)'}"/>`).join("")}</svg>`;
 }
-function renderWalk(wk){
-  const el=$("#walk");
-  const c=wk&&wk.current; const hist=(wk&&wk.history)||[];
-  if(!c && !hist.length){el.innerHTML="";return;}
-  const live=c && c.status==="running" && (Date.now()/1000-c.ts)<8;
-  const arr=c?c.forward_per_episode:[];
-  const bestClip=(c&&c.best_clip)||(hist[0]&&hist[0].best_clip)||"";
-  const vid=bestClip?`<video src="/clip/${bestClip.replace('walk-learning/','walk-learning/')}" autoplay loop muted playsinline
-     style="width:100%;max-width:440px;border-radius:10px;border:1px solid var(--line);background:#000"></video>`
-    :`<div style="color:var(--quiet);font-family:var(--mono);font-size:12.5px;padding:20px 0">no clip yet — the fly renders once a run finishes an episode</div>`;
-  let rows=hist.map(s=>`<div class=row><span class="tag c">${s.episodes} ep</span>
-    <span class=desc>best <b style=color:var(--good)>${s.best>=0?'+':''}${s.best}</b> mm ${spark(s.forward_per_episode,120,22)}
-      ${s.best_clip?`&middot; <a href="/clip/${s.best_clip}" target=_blank style=color:var(--sensory)>clip</a>`:''}</span>
-    <span class=st style=color:var(--quiet)>${s.session||''}</span></div>`).join("");
-  el.innerHTML=`<div class=now>
-    <div class=eyebrow>${live?'now learning to walk':'learn to walk'} &middot; octopamine reward${live?' &nbsp;<span class=spin></span>':''}</div>
-    <h2>The fly, best try</h2>
-    <div class=meta><span>${c?`episode ${c.episode}/${c.episodes_planned}`:''}</span>${c?`<span>best ${c.best>=0?'+':''}${c.best} mm forward</span>`:''}${c?`<span>${c.premotor_synapses} synapses learning</span>`:''}</div>
-    <div style="margin-top:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px">${vid}</div>
-    <div style="margin-top:14px">${spark(arr,Math.min(520,arr.length*40||40),90)}</div>
-    <div class=legend>green dot = moved forward that try &middot; amber = drifted back &middot; the fly keeps the tries that carried it forward</div>
-    ${rows?`<div class=feed style=margin-top:16px><h3>Past sessions &middot; replay clips</h3>${rows}</div>`:''}
-  </div>`;
-}
-async function tick(){
-  try{const d=await (await fetch('/live',{cache:'no-store'})).json();
-    $("#clock").textContent=d.ts; $("#dot").className="dot"+((d.active&&d.active.live)||(d.walk&&d.walk.current&&d.walk.current.status==='running'&&(Date.now()/1000-d.walk.current.ts)<8)||(d.activity&&d.activity[0]&&(Date.now()/1000-d.activity[0].ts)<8)?" on":"");
-    renderNow(d.active); renderWalk(d.walk); renderFeed(d.recent); renderActivity(d.activity);
-  }catch(e){$("#clock").textContent="offline";}
+function setText(id,t){const e=$('#'+id); if(e.textContent!==t) e.textContent=t;}
+function setHTML(el,h){if(el.dataset.h!==h){el.innerHTML=h; el.dataset.h=h;}}
+function tick(){
+  fetch('/live',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+    $('#clock').textContent=d.ts;
+    const wk=d.walk||{}, c=wk.current, hist=(wk.history||[]);
+    const live=c && c.status==='running' && (Date.now()/1000-c.ts)<10;
+    $('#dot').className='dot'+(live?' on':'');
+    if(c){
+      const rw=c.reward||'';
+      const kind=rw.indexOf('chemotaxis')>=0?'chemotaxis, smell a sugar':rw.indexOf('ES')>=0||rw.indexOf('population')>=0?'population evolution':'reward learning';
+      setText('eye',(live?'now learning to walk':'last run')+' \u00b7 '+kind);
+      setText('title', rw.indexOf('chemotaxis')>=0?'Reaching the sugar it smells':'Learning to move');
+      setText('meta', ['try '+c.episode+'/'+c.episodes_planned, 'best '+(c.best>=0?'+':'')+c.best+' mm', c.premotor_synapses+' synapses'].join('   \u00b7   '));
+      const v=$('#fly'), clip=c.best_clip;
+      if(clip && clip!==curClip){ curClip=clip; v.src='/clip/'+clip; v.hidden=false; }
+      if(!clip){ v.hidden=true; }
+      setHTML($('#curve'), spark(c.forward_per_episode, Math.min(520,(c.forward_per_episode||[]).length*30||40), 90));
+      const lg=$('#legend'); lg.hidden=false;
+      lg.textContent='green dot = a good try \u00b7 amber = wrong way \u00b7 the fly keeps the tries that worked';
+    } else {
+      setText('eye','waiting'); setText('title','Waiting for a run');
+      setText('meta','Start a trainer and it shows up here.');
+      $('#fly').hidden=true; setHTML($('#curve'),''); $('#legend').hidden=true;
+    }
+    setHTML($('#hist'), hist.length ? hist.map(s=>'<div class=row><span class="tag c">'+s.episodes+'</span>'
+      +'<span class=desc>best <b style="color:var(--good)">'+(s.best>=0?'+':'')+s.best+'</b> mm '+spark(s.forward_per_episode,110,20)
+      +(s.best_clip?' \u00b7 <a href="/clip/'+s.best_clip+'" target=_blank>clip</a>':'')+'</span>'
+      +'<span class=st>'+(s.session||'').slice(9,15)+'</span></div>').join('')
+      : '<div class=row><span class=desc style="color:var(--quiet)">no sessions yet</span></div>');
+    const act=d.activity||[], kc={run:'c',gait:'o',body:'o',brain:'r',result:'c'};
+    setHTML($('#activity'), act.length ? act.slice(0,12).map(a=>'<div class=row><span class="tag '+(kc[a.kind]||'r')+'">'+(a.clock||'')+'</span>'
+      +'<span class=desc>'+a.event+'</span></div>').join('')
+      : '<div class=row><span class=desc style="color:var(--quiet)">quiet</span></div>');
+  }).catch(()=>{ $('#clock').textContent='offline'; });
 }
 tick(); setInterval(tick,2000);
 </script></body></html>"""
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # quiet
-        pass
-
-    def do_GET(self):
-        if self.path.startswith("/live"):
-            body = json.dumps(_scan()).encode("utf-8")
-            self.send_response(200); self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
-            self.end_headers(); self.wfile.write(body)
-        elif self.path.startswith("/clip/"):
-            self._serve_clip(self.path[len("/clip/"):])
-        elif self.path in ("/", "/index.html"):
-            body = PAGE.encode("utf-8")
-            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-        else:
-            self.send_response(404); self.end_headers()
-
-    def _serve_clip(self, rel):
-        from urllib.parse import unquote
-        rel = unquote(rel)
-        base = (ROOT / "outputs").resolve()
-        target = (ROOT / "outputs" / rel).resolve()
-        if not str(target).startswith(str(base)) or not target.is_file() or target.suffix != ".mp4":
-            self.send_response(404); self.end_headers(); return
-        data = target.read_bytes()
-        self.send_response(200); self.send_header("Content-Type", "video/mp4")
-        self.send_header("Content-Length", str(len(data))); self.send_header("Cache-Control", "no-store")
-        self.end_headers(); self.wfile.write(data)
-
-
-def main():
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"FlyBrain live monitor: http://{HOST}:{PORT}  (Ctrl+C to stop)")
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        srv.shutdown()
-
-
-if __name__ == "__main__":
-    main()
