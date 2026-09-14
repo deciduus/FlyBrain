@@ -97,6 +97,16 @@ def main() -> int:
 
     ang = 0.5; sx, sy = SOURCE_DIST * np.cos(ang), SOURCE_DIST * np.sin(ang)
     fly = make_locomotion_fly(name="f", add_adhesion=True)
+    # PROBOSCIS: give the haustellum a real hinge + motor so it physically extends to feed (proboscis
+    # extension reflex). Actuated, not teleported -- it obeys inertia and can collide, and can be learned later.
+    _spec = fly.mjcf_root
+    _hj = _spec.body("c_haustellum").add_joint()
+    _hj.name = "proboscis_extend"; _hj.type = mujoco.mjtJoint.mjJNT_HINGE
+    _hj.axis = np.array([0.0, 1.0, 0.0]); _hj.range = np.array([0.0, 1.4])
+    _pm = _spec.add_actuator()
+    _pm.name = "proboscis_motor"; _pm.target = "proboscis_extend"; _pm.trntype = mujoco.mjtTrn.mjTRN_JOINT
+    _pm.gaintype = mujoco.mjtGain.mjGAIN_FIXED; _pm.biastype = mujoco.mjtBias.mjBIAS_AFFINE
+    _pm.gainprm = np.array([2.0] + [0.0] * 9); _pm.biasprm = np.array([0.0, -2.0] + [0.0] * 8); _pm.ctrlrange = np.array([0.0, 1.4])
     world = FlatGroundWorld()
     # a realistic sugar crystal: small, white, geometric (a little cluster of angular grains on the floor)
     add_material(world.mjcf_root, name="sugar_white", rgba=(0.96, 0.96, 0.98, 1.0), specular=0.55, shininess=0.85, reflectance=0.2)
@@ -127,6 +137,18 @@ def main() -> int:
     sim = Simulation(world); m, d = sim.mj_model, sim.mj_data
     reader = FastObservationReader(sim, fly)
     afferents = FlyGymBodyAfferentReader(sim, fly)  # reads leg angle, velocity, load, contact from the physics
+    # resolve the proboscis motor/joint (name may be prefixed with the fly name)
+    def _find(objtype, *names):
+        for nm in names:
+            i = mujoco.mj_name2id(m, objtype, nm)
+            if i >= 0:
+                return i
+        return -1
+    prob_aid = _find(mujoco.mjtObj.mjOBJ_ACTUATOR, "proboscis_motor", "f/proboscis_motor")
+    prob_jid = _find(mujoco.mjtObj.mjOBJ_JOINT, "proboscis_extend", "f/proboscis_extend")
+    prob_qadr = int(m.jnt_qposadr[prob_jid]) if prob_jid >= 0 else -1
+    if prob_jid >= 0:
+        m.dof_damping[int(m.jnt_dofadr[prob_jid])] = 0.03
     ctrl = FastHybridTurningController(timestep=sim.timestep, preprogrammed_steps=PreprogrammedSteps())
     ctrl.step(np.array([BASE_AMP, BASE_AMP]), *reader.read()); ctrl.reset(seed=0)
     # nicer look: crisp shadows, a warm dish floor, higher resolution, a lower cinematic camera
@@ -160,7 +182,8 @@ def main() -> int:
     bins = int(CONTROL_MS / BRAIN_BIN_MS)
     windows = int(SECONDS * 1000 / CONTROL_MS)
     alpha_sat = np.exp(-CONTROL_MS / 1000 / SATIATION_TAU)
-    frames = []; dist_trace = []; drive_state = BASE_AMP; tasted_at = None; saw = False; touched = False; felt_body = False
+    frames = []; dist_trace = []; drive_state = BASE_AMP; tasted_at = None; saw = False; touched = False; felt_body = False; extended = False; prob_max = 0.0
+    sugar0 = float(sum(float(m.geom_size[g][0]) for g in sugar_gids))
     print(f"multimodal sugar: source at ({sx:.1f},{sy:.1f})")
     for wnd in range(windows):
         (fx, fy), (lx, ly) = _heading(d.qpos[3:7])
@@ -187,6 +210,11 @@ def main() -> int:
         contact = tarsus_touches_sugar()
         if contact:
             drive[sugar] += np.float32(TASTE_CURRENT)
+        # CONSUMPTION: while feeding, the sugar is really eaten -- each grain shrinks and fades until gone
+        if tasted_at is not None:
+            for gid in sugar_gids:
+                m.geom_size[gid] *= 0.93
+                m.geom_rgba[gid][3] = max(0.0, float(m.geom_rgba[gid][3]) - 0.015)
         drive = np.ascontiguousarray(np.nan_to_num(drive, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float32)
         pl = pr = sug = tac = visL = visR = bod = 0
         for _ in range(bins):
@@ -211,9 +239,21 @@ def main() -> int:
         target = 0.0 if tasted_at is not None else BASE_AMP * approach
         drive_state = alpha_sat * drive_state + (1 - alpha_sat) * target
         signal = np.array([np.clip(drive_state - turn, 0.0, 1.4), np.clip(drive_state + turn, 0.0, 1.4)])
+        # PROBOSCIS EXTENSION REFLEX: the brain's sugar-taste neurons firing extend the proboscis to feed;
+        # it retracts once the sugar is consumed. Motor-driven, so the physics carries the movement.
+        sugar_left = any(float(m.geom_rgba[g][3]) > 0.05 for g in sugar_gids)
+        feeding = (tasted_at is not None) and sugar_left
+        prob_target = 1.2 if (feeding or (contact and sug > 0)) else 0.0
+        if prob_target > 0.0:
+            extended = True
         for _ in range(body_steps):
             joint, adhesion = ctrl.step(signal, *reader.read())
-            reader.apply(joint, adhesion); mujoco.mj_step(m, d)
+            reader.apply(joint, adhesion)
+            if prob_aid >= 0:
+                d.ctrl[prob_aid] = prob_target
+            mujoco.mj_step(m, d)
+        if prob_qadr >= 0:
+            prob_max = max(prob_max, float(d.qpos[prob_qadr]))
         dist_trace.append(round(float(((d.qpos[0] - sx) ** 2 + (d.qpos[1] - sy) ** 2) ** 0.5), 1))
         cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     out = ROOT / "outputs/walk-learning/clips"; out.mkdir(parents=True, exist_ok=True)
@@ -222,11 +262,14 @@ def main() -> int:
     imageio.mimsave(path, frames, fps=int(1000 / CONTROL_MS), quality=6, macro_block_size=8)
     closest = min(dist_trace)
     fed = tasted_at is not None
-    senses = [s for s, on in (("smell", True), ("sight", saw), ("body", felt_body), ("touch", touched), ("taste", tasted_at is not None)) if on]
+    senses = [s for s, on in (("smell", True), ("sight", saw), ("body", felt_body), ("touch", touched), ("taste", tasted_at is not None), ("feed(proboscis)", extended)) if on]
     log(f"multimodal sugar: senses {senses}, closest {closest:.0f} mm, fed={fed}", kind="body")
     result("Sugar, four senses: smell+sight+touch+taste", clip=f"walk-learning/clips/{path.name}",
            senses="+".join(senses), closest=f"{closest:.0f}mm", fed="yes" if fed else "no")
+    sugar1 = float(sum(float(m.geom_size[g][0]) for g in sugar_gids))
+    eaten_pct = 100.0 * (1.0 - sugar1 / (sugar0 + 1e-9))
     print(f"senses converged: {senses} | closest {closest} mm | tasted {tasted_at}s | fed {fed}")
+    print(f"proboscis peak extension: {prob_max:.2f} rad | sugar consumed: {eaten_pct:.0f}%")
     print("saved", path)
     return 0
 
