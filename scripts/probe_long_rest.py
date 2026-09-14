@@ -53,7 +53,7 @@ def run(plan_path: Path, output: Path) -> dict:
     groups = {name: np.flatnonzero(classes == name) for name in plan["classes"]}
     groups.update({name: np.flatnonzero(types == name) for name in plan["types"]})
     groups["all"] = np.arange(int(model.n))
-    readout = {name: np.flatnonzero((types == name) & (sides == side)) for name, side in plan.get("readout_cells", [])}
+    readout = {(name, side): np.flatnonzero((types == name) & (sides == side)) for name, side in plan.get("readout_cells", [])}
     per_window = {name: [] for name in groups}
     per_cell = {f"{name}_{side}": [] for name, side in plan.get("readout_cells", [])}
     started = time.perf_counter()
@@ -65,7 +65,8 @@ def run(plan_path: Path, output: Path) -> dict:
         seconds = plan["window_ms"] / 1000.0
         for name, cells in groups.items():
             per_window[name].append(float(acc[cells].mean() / seconds) if len(cells) else 0.0)
-        for (name, side), cells in zip(plan.get("readout_cells", []), readout.values()):
+        for name, side in plan.get("readout_cells", []):
+            cells = readout[(name, side)]
             per_cell[f"{name}_{side}"].append(float(acc[cells].mean() / seconds) if len(cells) else 0.0)
         line = {"window": w, "t_s": round((w + 1) * seconds, 2)}
         line.update({k: round(v[-1], 1) for k, v in per_window.items()})
