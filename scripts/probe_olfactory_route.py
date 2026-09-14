@@ -443,6 +443,10 @@ def run(plan_path: Path, output: Path) -> dict:
             model.weight[eln_eln_edges] = np.float32(eln_eln_weight)
         if len(mod_edges):
             model.weight[mod_edges] = np.float32(0.0)
+        if plan.get("afferent_input_zero") is not None:
+            graph_arrays = np.load(graph)
+            afferent_edges = np.flatnonzero(np.isin(classes, list(plan["afferent_input_zero"]["classes"]))[graph_arrays["post"]])
+            model.weight[afferent_edges] = np.float32(0.0)
         if len(pn_eln_edges):
             model.weight[pn_eln_edges] = np.float32(float(pn_eln_weight))
         for key, value in (audited or {}).items():

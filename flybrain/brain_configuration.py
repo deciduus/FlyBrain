@@ -92,6 +92,11 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         edges = mod_rule(ROOT, ids, ptr)
         model.weight[edges] = np.float32(0.0)
         record["modulator_fast_weight_zero"] = {"edges": int(len(edges))}
+    if plan.get("afferent_input_zero") is not None:
+        target_classes = list(plan["afferent_input_zero"]["classes"])
+        edges = np.flatnonzero(np.isin(classes, target_classes)[post])
+        model.weight[edges] = np.float32(0.0)
+        record["afferent_input_zero"] = {"classes": target_classes, "edges": int(len(edges))}
     damping = Damping(model, **plan["damping"])
     if plan.get("gap_coupling") is not None:
         arrays = gap_rule(ROOT, ids, ptr, post, classes, plan["gap_coupling"])
