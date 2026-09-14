@@ -83,6 +83,11 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path) -> tuple
         for key, value in plan["audited_edges"].items():
             model.weight[sets[key]] = np.float32(float(value))
             record["audited_edges"][key] = {"edges": int(len(sets[key])), "weight": float(value)}
+    if plan.get("apl_fast_weight_zero"):
+        sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+        edges = np.flatnonzero((types == "APL")[sources])
+        model.weight[edges] = np.float32(0.0)
+        record["apl_fast_weight_zero"] = {"edges": int(len(edges))}
     if plan.get("modulator_fast_weight_zero"):
         edges = mod_rule(ROOT, ids, ptr)
         model.weight[edges] = np.float32(0.0)

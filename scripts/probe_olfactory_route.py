@@ -307,6 +307,12 @@ def run(plan_path: Path, output: Path) -> dict:
     if audited is not None:
         graph_arrays = np.load(graph)
         audited_sets = audited_edge_sets(ROOT, ids, graph_arrays["ptr"], graph_arrays["post"], classes, types)
+    apl_zero = bool(plan.get("apl_fast_weight_zero", False))
+    apl_edges = np.zeros(0, dtype=np.int64)
+    if apl_zero:
+        graph_arrays = np.load(graph)
+        sources_all = np.repeat(np.arange(n), np.diff(graph_arrays["ptr"]))
+        apl_edges = np.flatnonzero((types == "APL")[sources_all])
     modulator_zero = bool(plan.get("modulator_fast_weight_zero", False))
     mod_edges = np.zeros(0, dtype=np.int64)
     if modulator_zero:
@@ -404,6 +410,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "modulator_fast_weight_zero": modulator_zero, "modulator_edges": int(len(mod_edges)),
               "pn_to_eln_weight": pn_eln_weight, "pn_to_eln_edges": int(len(pn_eln_edges)),
               "audited_edges": audited, "audited_edge_counts": {k: int(len(v)) for k, v in audited_sets.items()},
+              "apl_fast_weight_zero": apl_zero, "apl_edges": int(len(apl_edges)),
               "zeroed_weight_units": float(np.abs(np.load(graph)["weight"][zero_edges]).sum()) if len(zero_edges) else 0.0,
               "ambiguous_source_cells": int(len(np.unique(np.repeat(np.arange(n), np.diff(np.load(graph)["ptr"]))[flip_edges]))) if len(flip_edges) else 0, "readouts": {k: int(ids[v]) for k, v in readouts.items()},
               "orn_types": orn_types, "input_model": input_model,
@@ -439,6 +446,8 @@ def run(plan_path: Path, output: Path) -> dict:
             model.weight[pn_eln_edges] = np.float32(float(pn_eln_weight))
         for key, value in (audited or {}).items():
             model.weight[audited_sets[key]] = np.float32(float(value))
+        if len(apl_edges):
+            model.weight[apl_edges] = np.float32(0.0)
         if arm["scale"] != 1.0:
             # The single free parameter of the source model (0.275 mV per synapse), rescaled uniformly.
             model.weight *= np.float32(arm["scale"])
