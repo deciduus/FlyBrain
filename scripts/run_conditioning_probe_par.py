@@ -241,7 +241,7 @@ def responses_line(tests: dict) -> dict:
 
 def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> dict:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    if plan["schema"] != "flybrain.odor_conditioning_probe.v1" or plan["side"] != "L":
+    if plan["schema"] != "flybrain.odor_conditioning_probe.v1" or plan["side"] not in ("L", "R"):
         raise ValueError("Unsupported plan")
     config = load_configuration(ROOT / plan["brain_configuration"])
     names = [arm["name"] for arm in plan["conditions"]]
