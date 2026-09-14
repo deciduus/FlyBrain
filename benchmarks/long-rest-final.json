@@ -1,0 +1,57 @@
+{
+  "schema": "flybrain.long_rest.v1",
+  "brain_configuration": "benchmarks/olfactory-route-rest-final.json",
+  "question": "Does the final uniform-ORN-PN lobe hold rest 12 s, and what is right PPL101's resting 100 ms window maximum (rule-3 event threshold for a right-side circuit)?",
+  "source_basis": "Targets: PPL1-gamma1pedc rest 20.1 +/- 1.0 spikes/s in vivo (Huang 2024, doi:10.1038/s41586-024-07819-w); MBON-gamma1pedc rest 5 to 10 Hz (Hige 2015, graphical); PN 3 to 5 Hz; KC near 0 (docs/research/2026-09-13-whole-brain-targets.md).",
+  "step_ms": 5,
+  "window_ms": 500,
+  "duration_ms": 12000,
+  "classes": [
+    "ALPN",
+    "Kenyon_Cell",
+    "ALLN",
+    "MBON",
+    "olfactory"
+  ],
+  "types": [
+    "PPL101",
+    "MBON11",
+    "APL",
+    "ORN_DC1",
+    "ORN_DL1",
+    "ORN_VA6",
+    "DC1_adPN",
+    "PEN_a(PEN1)",
+    "EPG",
+    "Delta7",
+    "GNG016",
+    "PhG13",
+    "LB1e",
+    "MNad06",
+    "PPL101",
+    "MBON11"
+  ],
+  "readout_cells": [
+    [
+      "PPL101",
+      "R"
+    ],
+    [
+      "MBON11",
+      "R"
+    ],
+    [
+      "PPL101",
+      "L"
+    ],
+    [
+      "MBON11",
+      "L"
+    ]
+  ],
+  "predictions_before_run": [
+    "ORN types hold 5 to 10 Hz for 12 s; KCs stay below 0.2 Hz; PPL101 stays near its first-window rate",
+    "the central complex ring (PEN, EPG, Delta7) still ramps: it is outside the olfactory rules and is recorded, not fixed, here"
+  ],
+  "boundary": "Resting drive only; no odor; no teacher current; no plasticity. Rates are class means per 500 ms window."
+}
