@@ -253,6 +253,7 @@ class DampingGPU(Damping):
         self._buf("flags", brain.active_flag); self._buf("active", brain.active)
         self._buf("nactive", np.asarray(brain.nactive, dtype=np.int32).reshape(1))
         self._buf("queue", brain.queue); self._buf("queue_count", brain.queue_count)
+        self._queue_count_host = np.array(brain.queue_count, dtype=np.int32)
         self._buf("ln_trace", self.ln_trace)
         self._buf("clock", np.asarray([brain.cursor], dtype=np.int64))
         self._drive_host = np.array(brain.previous_drive, dtype=np.float32)
@@ -323,15 +324,26 @@ class DampingGPU(Damping):
             self._scratch("trace_log", 8 * steps); self._scratch("f_override", 4 * steps)
             self._trace_capacity = steps
 
-    def _take_snapshot(self) -> None:
+    def _copy_state(self, src: dict[str, Any], dst: dict[str, Any], queue_counts: np.ndarray) -> None:
+        """Copy the mutable state between the live buffers and the bin-start snapshot; the delivery
+        queue (slots x n ints) is copied only up to each slot's count."""
+        cl = self.cl
+        n = int(self.brain.n)
         for name in STATE_NAMES:
-            self.cl.enqueue_copy(self.queue, self._snapshot[name], self._buffers[name])
+            if name == "queue":
+                for slot, count in enumerate(queue_counts):
+                    if count > 0:
+                        cl.enqueue_copy(self.queue, dst[name], src[name], byte_count=4 * int(count), src_offset=4 * n * slot, dst_offset=4 * n * slot)
+            else:
+                cl.enqueue_copy(self.queue, dst[name], src[name])
+
+    def _take_snapshot(self) -> None:
+        self._snapshot_queue_counts = self._queue_count_host.copy()  # counts at the bin start
+        self._copy_state(self._buffers, self._snapshot, self._snapshot_queue_counts)
 
     def _restore_snapshot(self) -> None:
-        cl = self.cl
-        for name in STATE_NAMES:
-            cl.enqueue_copy(self.queue, self._buffers[name], self._snapshot[name])
-        cl.enqueue_fill_buffer(self.queue, self._buffers["akey"], np.uint8(0), 0, self._buffers["akey"].size)
+        self._copy_state(self._snapshot, self._buffers, self._snapshot_queue_counts)
+        self.cl.enqueue_fill_buffer(self.queue, self._buffers["akey"], np.uint8(0), 0, self._buffers["akey"].size)
 
     def _launch(self, params: np.ndarray, f_override: np.ndarray, steps: int, presyn: bool) -> tuple[np.ndarray, np.ndarray, int]:
         cl = self.cl
@@ -358,6 +370,7 @@ class DampingGPU(Damping):
         trace = np.zeros(2 * steps, dtype=np.float32)
         cl.enqueue_copy(self.queue, counts, b["counts"])
         cl.enqueue_copy(self.queue, status, b["status"])
+        cl.enqueue_copy(self.queue, self._queue_count_host, b["queue_count"])
         if presyn:
             cl.enqueue_copy(self.queue, trace, b["trace_log"])
         self.queue.finish()
