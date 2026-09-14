@@ -184,7 +184,7 @@ inline float recovered(const Params* P, GPTR(float, resource), GPTR(long, resour
 #endif
 #define KEY(epoch, pos) ((((ulong)(epoch)) << 32) | (0xFFFFFFFFul - (ulong)(pos)))
 #define BARRIER barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)
-#define ITEMS 8
+#define ITEMS 2  // entries per lane per block; 8 spills registers on gfx1151 and was slower
 #define LIST_MAX 64
 #define QOFF_LOCAL 2048
 
