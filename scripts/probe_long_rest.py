@@ -57,12 +57,14 @@ def run(plan_path: Path, output: Path) -> dict:
     per_window = {name: [] for name in groups}
     per_cell = {f"{name}_{side}": [] for name, side in plan.get("readout_cells", [])}
     started = time.perf_counter()
+    all_counts = np.zeros((windows, int(model.n)), dtype=np.int32)  # every cell, every window
     for w in range(windows):
         acc = np.zeros(int(model.n), dtype=np.int64)
         for _ in range(window):
             observed, _ = damping.step_with_current(drive, dt)
             acc += observed
         seconds = plan["window_ms"] / 1000.0
+        all_counts[w] = acc
         for name, cells in groups.items():
             per_window[name].append(float(acc[cells].mean() / seconds) if len(cells) else 0.0)
         for name, side in plan.get("readout_cells", []):
@@ -76,6 +78,7 @@ def run(plan_path: Path, output: Path) -> dict:
               "background": background_record, "rates_hz_per_window": per_window, "readout_hz_per_window": per_cell,
               "window_ms": plan["window_ms"], "duration_ms": plan["duration_ms"], "provenance": provenance,
               "wall_seconds": time.perf_counter() - started, "status": "complete"}
+    np.savez_compressed(output / "counts.npz", window_counts=all_counts)
     write_json(output / "run.json", result)
     return result
 
