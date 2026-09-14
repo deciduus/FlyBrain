@@ -42,6 +42,33 @@ from flybrain.timing_plasticity import MeasuredTimingPlasticity, restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 from scripts.run_conditioning_probe_v2 import trial_layout
 
+
+def _teacher_mask(plan: dict, pulses, total_bins: int) -> "np.ndarray":
+    dt = plan["step_ms"]; lead = plan["trial_lead_ms"]; onset = plan["odor_onset_ms"]
+    mask = np.zeros(total_bins, dtype=bool)
+    for start, length in pulses:
+        if start % dt or length % dt or length <= 0:
+            raise ValueError("teacher pulses must be grid aligned with positive length")
+        lo = (lead + onset + start) // dt; hi = lo + length // dt
+        if lo < 0 or hi > total_bins:
+            raise ValueError("teacher pulse lies outside the trial")
+        mask[lo:hi] = True
+    return mask
+
+
+def build_trials(plan: dict, arm: dict) -> list:
+    """List of (teacher_mask, lead_bins, bins, odor_on) trials. Standard arms repeat one layout
+    training_trials times (odor on). An arm with trial_sequence gets one entry per declared trial."""
+    lay = trial_layout(plan, arm); bins = lay["bins"]; lead_bins = lay["lead_bins"]
+    seq = arm.get("trial_sequence")
+    if seq is None:
+        return [(lay["teacher"], lead_bins, bins, True) for _ in range(plan["training_trials"])]
+    trials = []
+    for entry in seq:
+        mask = _teacher_mask(plan, entry.get("teacher_pulses_ms", []), bins)
+        trials.append((mask, lead_bins, bins, bool(entry.get("odor", True))))
+    return trials
+
 _CTX = None
 _USE_GPU = False
 PER_WORKER_BYTES = 800_000_000  # measured: ~605 MB steady, ~936 MB peak RSS (~0.70 GB private USS) per worker (docs/findings/2026-09-14-memory-diet.md)
@@ -131,11 +158,11 @@ def odor_drive(c, series, row: int) -> np.ndarray:
     return drive
 
 
-def run_trial(c, model, damping, series, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset):
+def run_trial(c, model, damping, series, teacher_mask, lead_bins, plasticity, counts_out, totals_out, offset, odor_on=True):
     dt = c["dt"]
     total = lead_bins + len(series[1])
     for row in range(total):
-        drive = c["zero"] if row < lead_bins else odor_drive(c, series, row - lead_bins)
+        drive = c["zero"] if (row < lead_bins or not odor_on) else odor_drive(c, series, row - lead_bins)
         if teacher_mask[row]:
             drive = drive + c["teacher_vector"]
         observed, _ = damping.step_with_current(np.ascontiguousarray(drive, dtype=np.float32), dt)
@@ -183,7 +210,6 @@ def train_job(plan_path: Path, output: Path, name: str, series) -> dict:
     c = context(plan_path, output)
     plan = c["plan"]
     arm = next(a for a in plan["conditions"] if a["name"] == name)
-    layout = trial_layout(plan, arm)
     model, damping, config_record = fresh_brain(c)
     configured = model.weight.copy()
     if c["rule_name"] == "measured_event":
@@ -196,24 +222,25 @@ def train_job(plan_path: Path, output: Path, name: str, series) -> dict:
     else:
         rule = CandidateEligibilityPlasticity(model, c["edges"], c["pres"], c["teacher"], eta=plan["eta"],
                                               minimum_fraction=plan["minimum_fraction"], enabled=arm["learning"])
-    trials = plan["training_trials"]
+    trials = build_trials(plan, arm)
     selected = c["selected"]
-    counts = np.zeros((trials * layout["bins"], len(selected)), dtype=np.int32)
-    totals = np.zeros(trials * layout["bins"], dtype=np.int64)
+    total_bins = sum(t[2] for t in trials)
+    counts = np.zeros((total_bins, len(selected)), dtype=np.int32)
+    totals = np.zeros(total_bins, dtype=np.int64)
     offset = 0
-    for _ in range(trials):
-        offset += run_trial(c, model, damping, series, layout["teacher"], layout["lead_bins"], rule, counts, totals, offset)
+    for mask, lead_bins, _bins, odor_on in trials:
+        offset += run_trial(c, model, damping, series, mask, lead_bins, rule, counts, totals, offset, odor_on=odor_on)
     changed = np.flatnonzero(model.weight != configured)
     if not np.isin(changed, c["edges"]).all():
         raise AssertionError("Unexpected changes outside declared eligible weights")
     rule.export_state(output / f"{name}-plastic-state.npz")
     np.savez_compressed(output / f"{name}-training.npz", selected_indices=selected, selected_counts=counts,
-                        total_counts=totals, teacher_mask=layout["teacher"])
+                        total_counts=totals, teacher_mask=np.concatenate([t[0] for t in trials]))
     fractions = rule.current_weights / rule.base_weights
     summary = {"config": config_record, "rule": c["rule_name"], "changed_edge_count": int(len(changed)),
                "edges_above_1.1": int((fractions > 1.1).sum()), "max_fraction": float(fractions.max()),
                "teacher_spikes_training": int(counts[:, -2].sum()),
-               "teacher_spikes_in_pulses": int(counts[np.tile(layout["teacher"], trials), -2].sum()),
+               "teacher_spikes_in_pulses": int(counts[np.concatenate([t[0] for t in trials]), -2].sum()),
                "kc_active_training": int((counts[:, :-2].sum(0) > 0).sum()),
                "minimum_fraction": float(fractions.min()), "mean_fraction": float(fractions.mean()),
                "edges_below_0.9": int((fractions < 0.9).sum()), "graph_spikes_training": int(totals.sum())}
