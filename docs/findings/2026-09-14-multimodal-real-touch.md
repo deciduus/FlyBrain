@@ -30,3 +30,28 @@ tasted 2.0 s | fed True`. Clip:
   The brain does sensing, steering, and the taste-stop; the legs are carried.
 - Touch is a real physical collision now, not an extra radius. Correct.
 - The sugar is a real collidable object with its own geoms and material.
+
+## Update: true full-body collision + bodily awareness
+Shrinking the grains so the body cleared them was a cheat, not real physics.
+The honest cause of clipping: every fly geom has collision masks of zero, and
+FlyGym enables contact only for the body parts named in the preset, via explicit
+contact *pairs* with ground geoms. `TIBIA_TARSUS_ONLY` paired only the feet, so
+the body had no collision with the sugar and slid through.
+
+Fix: `ContactBodiesPreset.ALL`, so every segment gets real contact pairs with the
+ground geoms (the sugar grains included). The whole body now physically collides
+with the sugar -- a true digital-twin collision. This opens real world
+interaction (it could learn to climb a pile; matters for future flight) and a new
+bodily feeling ("my abdomen bumped something").
+
+Bodily awareness wired in: `FlyGymBodyAfferentReader` + `BodyAfferentMap` turn the
+real MuJoCo leg state and contact forces into proprioceptor current each control
+window -- chordotonal (femur-tibia angle + velocity, Mamiya 2018), campaniform
+(leg load, Zill), and leg tactile bristles. The hand-injected touch current was
+removed; touch is now force-grounded. Senses converged:
+`['smell','sight','body','touch','taste']`, fed=True. Clip:
+`outputs/walk-learning/clips/20260914T181917Z-multimodal.mp4`.
+
+Known rough edge: `current_for_rate` can overflow for a proprioceptor drive near
+the rate ceiling; those cells are zeroed for that step via `nan_to_num`. A proper
+fix is to clamp the rate below the map's singular current. Noted, not yet done.
