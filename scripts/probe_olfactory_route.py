@@ -444,7 +444,7 @@ def run(plan_path: Path, output: Path) -> dict:
         if len(mod_edges):
             model.weight[mod_edges] = np.float32(0.0)
         if plan.get("orn_pn_uniform_mv") is not None:
-            ga = np.load(graph); s_all = np.repeat(np.arange(len(ids)), np.diff(ga["ptr"]))
+            ga = shared.arrays; s_all = np.repeat(np.arange(len(ids)), np.diff(ga["ptr"]))
             opn = np.flatnonzero((classes == "olfactory")[s_all] & (classes == "ALPN")[ga["post"]])
             vv = np.float32(float(plan["orn_pn_uniform_mv"]))
             model.weight[opn] = np.where(model.weight[opn] > 0, vv, model.weight[opn])
