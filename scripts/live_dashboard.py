@@ -1,0 +1,233 @@
+"""Live run monitor: a security-camera view of FlyBrain runs as they execute.
+
+Stdlib only (no installs). Reads the JSON that the probes write into outputs/
+as they run (the conditioning driver rewrites run.json after every arm, so arms
+appear live), and serves a page that polls it. Run in any venv:
+
+    .runtime/brain/venv/Scripts/python.exe scripts/live_dashboard.py
+
+then open http://127.0.0.1:8770 . It shows the currently-running probe with its
+arms ticking in, the latest resting vitals, and a feed of recent runs.
+"""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import glob
+import json
+import os
+from pathlib import Path
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST, PORT = "127.0.0.1", 8770
+ARM_ORDER = ["forward", "backward", "unpaired", "no_teacher_current", "frozen"]
+ARM_LABEL = {"forward": "forward", "backward": "backward", "unpaired": "unpaired",
+             "no_teacher_current": "no teacher", "frozen": "frozen"}
+
+
+def _load(path: str):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def _cond_summary(run_dir: str, r: dict) -> dict:
+    cues = r.get("cue_types", {})
+    base = r.get("baseline", {})
+    arms = []
+    for name in ARM_ORDER:
+        arm = r.get("conditions", {}).get(name)
+        if arm and "tests" in arm:
+            arms.append({"name": ARM_LABEL[name], "done": True,
+                         "A": round(arm["tests"].get("A", {}).get("mbon_response_spikes", 0.0), 1),
+                         "B": round(arm["tests"].get("B", {}).get("mbon_response_spikes", 0.0), 1)})
+        else:
+            arms.append({"name": ARM_LABEL[name], "done": False, "A": None, "B": None})
+    done = sum(1 for a in arms if a["done"])
+    return {
+        "kind": "conditioning", "id": os.path.basename(run_dir.rstrip("/\\")),
+        "status": r.get("status", "?"), "rule": r.get("rule", ""),
+        "cue_a": cues.get("A", "A"), "cue_b": cues.get("B", "B"),
+        "baseline": {"A": round(base.get("A", {}).get("mbon_response_spikes", 0.0), 1),
+                     "B": round(base.get("B", {}).get("mbon_response_spikes", 0.0), 1)} if base else None,
+        "arms": arms, "progress": [done, len(arms)],
+        "wall": round(r.get("wall_seconds", 0)) or None,
+        "workers": r.get("workers"), "gpu": r.get("gpu_workers"),
+    }
+
+
+def _rest_summary(run_dir: str, r: dict) -> dict:
+    rates = r.get("rates_hz_per_window", {})
+    last = {k: (round(v[-1], 1) if v else None) for k, v in rates.items()
+            if k in ("olfactory", "ALPN", "Kenyon_Cell", "PPL101", "MBON11", "all")}
+    return {"kind": "long-rest", "id": os.path.basename(run_dir.rstrip("/\\")),
+            "status": r.get("status", "?"), "vitals": last,
+            "windows": len(next(iter(rates.values()), [])), "wall": round(r.get("wall_seconds", 0)) or None}
+
+
+def _scan():
+    entries = []
+    for pat, kind in (("outputs/conditioning-probe-v2/*/run.json", "conditioning"),
+                      ("outputs/long-rest/*/run.json", "long-rest"),
+                      ("outputs/olfactory-route/*/run.json", "olfactory")):
+        for path in glob.glob(str(ROOT / pat)):
+            entries.append((os.path.getmtime(path), kind, os.path.dirname(path), path))
+    entries.sort(reverse=True)
+    now = time.time()
+    active, recent = None, []
+    for mtime, kind, run_dir, path in entries[:16]:
+        r = _load(path)
+        if r is None:
+            continue
+        if kind == "conditioning":
+            s = _cond_summary(run_dir, r)
+        elif kind == "long-rest":
+            s = _rest_summary(run_dir, r)
+        else:
+            s = {"kind": "olfactory", "id": os.path.basename(run_dir), "status": r.get("status", "?")}
+        s["age"] = round(now - mtime)
+        live = s.get("status") not in ("complete", "technical_failure") or (now - mtime) < 25
+        if active is None and live:
+            s["live"] = True
+            active = s
+        else:
+            recent.append(s)
+    return {"active": active, "recent": recent[:8], "ts": time.strftime("%H:%M:%S")}
+
+
+PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>FlyBrain Live</title>
+<link rel=preconnect href=https://fonts.googleapis.com><link rel=preconnect href=https://fonts.gstatic.com crossorigin>
+<link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,900&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#0d1219;--panel:#141c27;--panel2:#1b2531;--line:#28323f;--ink:#e6edf6;--soft:#93a3b8;--quiet:#5d6d81;
+--sensory:#3ac6df;--teacher:#f0a94a;--learned:#f0709e;--good:#54d68a;--mono:"IBM Plex Mono",monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",system-ui,sans-serif;
+font-variant-numeric:tabular-nums}.wrap{max-width:960px;margin:0 auto;padding:22px 20px 60px}
+h1{font-family:Fraunces,serif;font-weight:900;font-size:clamp(26px,5vw,40px);margin:0;letter-spacing:-.02em}
+.head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--line);padding-bottom:16px}
+.rec{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:13px;color:var(--quiet)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--quiet)}
+.dot.on{background:var(--learned);animation:pulse 1.4s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+.eyebrow{font-family:var(--mono);text-transform:uppercase;letter-spacing:.16em;font-size:11.5px;color:var(--sensory)}
+.now{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.now.idle{opacity:.7}
+.now h2{font-family:Fraunces,serif;font-weight:600;font-size:22px;margin:6px 0 2px}
+.meta{font-family:var(--mono);font-size:12.5px;color:var(--soft);display:flex;gap:14px;flex-wrap:wrap;margin-top:4px}
+.arms{margin-top:18px;display:grid;gap:8px}
+.arm{display:grid;grid-template-columns:120px 1fr auto;align-items:center;gap:14px;background:var(--panel2);
+border:1px solid var(--line);border-radius:10px;padding:11px 14px}
+.arm .nm{font-weight:600;font-size:14px}
+.arm .track{height:22px;position:relative;border-radius:6px;background:#0c1017;overflow:hidden}
+.arm .ba,.arm .bb{position:absolute;top:3px;height:8px;border-radius:4px}
+.arm .ba{top:3px;background:var(--sensory)}.arm .bb{top:12px;background:color-mix(in srgb,var(--sensory) 45%,var(--quiet))}
+.arm .val{font-family:var(--mono);font-size:13px;color:var(--soft);white-space:nowrap}
+.arm.pending{opacity:.5}.arm.pending .val{color:var(--quiet)}
+.arm.key{border-color:color-mix(in srgb,var(--learned) 55%,var(--line))}
+.spin{width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--teacher);border-radius:50%;display:inline-block;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.vitals{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.vit{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 13px}
+.vit .n{font-family:Fraunces,serif;font-size:20px;font-weight:600}.vit .l{font-size:11px;color:var(--soft)}
+.feed{margin-top:30px}.feed h3{font-family:var(--mono);text-transform:uppercase;letter-spacing:.14em;font-size:12px;color:var(--quiet);font-weight:500}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--line)}
+.tag{font-family:var(--mono);font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid var(--line);color:var(--soft)}
+.tag.c{color:var(--learned)}.tag.r{color:var(--sensory)}.tag.o{color:var(--teacher)}
+.row .desc{font-size:14px;color:var(--ink)}.row .desc small{color:var(--quiet);font-family:var(--mono)}
+.st{font-family:var(--mono);font-size:12px}.st.ok{color:var(--good)}.st.run{color:var(--teacher)}
+.legend{font-family:var(--mono);font-size:11.5px;color:var(--quiet);margin-top:8px}
+</style></head><body><div class=wrap>
+<div class=head><div><div class=eyebrow>Virtual fly &middot; run monitor</div><h1>FlyBrain Live</h1></div>
+<div class=rec><span class=dot id=dot></span><span id=clock>&mdash;</span></div></div>
+<div id=now></div>
+<div class=feed><h3>Recent runs</h3><div id=feed></div></div>
+</div>
+<script>
+const $=s=>document.querySelector(s), MAXA=36;
+function bar(v){return v==null?0:Math.max(1,Math.min(100,v/MAXA*100));}
+function armRow(a){
+  const done=a.done, key=a.name==="forward";
+  return `<div class="arm ${done?'':'pending'} ${key?'key':''}">
+    <div class=nm>${a.name}</div>
+    <div class=track>${done?`<span class=ba style="width:${bar(a.A)}%"></span><span class=bb style="width:${bar(a.B)}%"></span>`:''}</div>
+    <div class=val>${done?`A ${a.A.toFixed(0)} &middot; B ${a.B.toFixed(0)}`:'<span class=spin></span> waiting'}</div></div>`;
+}
+function renderNow(a){
+  const el=$("#now");
+  if(!a){el.className="now idle";el.innerHTML="<div class=eyebrow>idle</div><h2>No run in flight</h2><div class=meta>Start a probe and it appears here live.</div>";return;}
+  if(a.kind==="conditioning"){
+    const live=a.live;
+    el.className="now";
+    el.innerHTML=`<div class=eyebrow>${live?'now running':'last run'} &middot; conditioning</div>
+      <h2>${a.cue_a} vs ${a.cue_b}${live?' &nbsp;<span class=spin></span>':''}</h2>
+      <div class=meta><span>${a.rule}</span><span>arms ${a.progress[0]}/${a.progress[1]}</span>
+        ${a.baseline?`<span>baseline A ${a.baseline.A} &middot; B ${a.baseline.B}</span>`:''}
+        ${a.workers?`<span>${a.workers} workers${a.gpu?` +${a.gpu} gpu`:''}</span>`:''}${a.wall?`<span>${a.wall}s</span>`:''}</div>
+      <div class=arms>${a.arms.map(armRow).join('')}</div>
+      <div class=legend>bars: read-out response to odor A (bright) and B (dim), shorter = more forgotten</div>`;
+  } else if(a.kind==="long-rest"){
+    const v=a.vitals||{};
+    const cell=(k,l)=>v[k]==null?'':`<div class=vit><span class=n>${v[k]}</span><span class=l>${l} Hz</span></div>`;
+    el.className="now";
+    el.innerHTML=`<div class=eyebrow>${a.live?'now running':'last run'} &middot; resting vitals</div>
+      <h2>Brain at rest${a.live?' &nbsp;<span class=spin></span>':''}</h2>
+      <div class=meta><span>window ${a.windows}</span>${a.wall?`<span>${a.wall}s</span>`:''}</div>
+      <div class=vitals>${cell('olfactory','receptors')}${cell('ALPN','projection')}${cell('Kenyon_Cell','Kenyon')}${cell('PPL101','teacher')}${cell('MBON11','read-out')}${cell('all','whole brain')}</div>`;
+  } else { el.className="now";el.innerHTML=`<div class=eyebrow>now running</div><h2>${a.kind} run</h2><div class=meta>${a.id}</div>`; }
+}
+function renderFeed(list){
+  $("#feed").innerHTML=list.map(a=>{
+    const tag=a.kind==="conditioning"?'c':a.kind==="long-rest"?'r':'o';
+    let desc="";
+    if(a.kind==="conditioning"){const f=(a.arms||[]).find(x=>x.name==="forward");
+      desc=`${a.cue_a} vs ${a.cue_b} <small>${f&&f.done?`forward A&rarr;${f.A.toFixed(0)}`:''}</small>`;}
+    else if(a.kind==="long-rest"){const v=a.vitals||{};desc=`rest <small>KC ${v.Kenyon_Cell??'?'} &middot; teacher ${v.PPL101??'?'} Hz</small>`;}
+    else desc=`olfactory screen`;
+    const ok=(a.status==="complete");
+    return `<div class=row><span class="tag ${tag}">${a.kind}</span>
+      <span class=desc>${desc}</span>
+      <span class="st ${ok?'ok':'run'}">${ok?'done':(a.status||'')}${a.wall?` &middot; ${a.wall}s`:''}</span></div>`;
+  }).join('')||"<div class=row><span class=desc style=color:var(--quiet)>no runs yet</span></div>";
+}
+async function tick(){
+  try{const d=await (await fetch('/live',{cache:'no-store'})).json();
+    $("#clock").textContent=d.ts; $("#dot").className="dot"+(d.active&&d.active.live?" on":"");
+    renderNow(d.active); renderFeed(d.recent);
+  }catch(e){$("#clock").textContent="offline";}
+}
+tick(); setInterval(tick,2000);
+</script></body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # quiet
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/live"):
+            body = json.dumps(_scan()).encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+        elif self.path in ("/", "/index.html"):
+            body = PAGE.encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        else:
+            self.send_response(404); self.end_headers()
+
+
+def main():
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"FlyBrain live monitor: http://{HOST}:{PORT}  (Ctrl+C to stop)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()
