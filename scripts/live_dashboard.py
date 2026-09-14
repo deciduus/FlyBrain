@@ -239,7 +239,7 @@ function tick(){
       const mt=Object.entries(r.metrics||{}).slice(0,3).map(([k,v])=>k+' '+v).join(' · ');
       return '<div class=row><span class="tag o">'+(r.clock||'')+'</span>'
         +'<span class=desc>'+r.title+(mt?' <small>'+mt+'</small>':'')
-        +(r.clip?' · <a href="/clip/'+r.clip.replace(/^.*walk-learning\//,'walk-learning/')+'" target=_blank>watch</a>':'')+'</span></div>';
+        +(r.clip?' · <a href="/clip/'+r.clip+'" target=_blank>watch</a>':'')+'</span></div>';
     }).join('') : '<div class=row><span class=desc style="color:var(--quiet)">no experiment clips yet</span></div>');
     const act=d.activity||[], kc={run:'c',gait:'o',body:'o',brain:'r',result:'c'};
     setHTML($('#activity'), act.length ? act.slice(0,12).map(a=>'<div class=row><span class="tag '+(kc[a.kind]||'r')+'">'+(a.clock||'')+'</span>'
