@@ -75,8 +75,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--episodes", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--no-render", action="store_true", help="skip saving fly clips (faster)")
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
+    render = not args.no_render
 
     try:
         from flybrain.runlog import log
@@ -92,6 +94,20 @@ def main() -> int:
     m, d = sim.mj_model, sim.mj_data
     n = int(brain.n)
     neutral = np.asarray(fly._get_neutral_ctrl(m), dtype=np.float64).copy()
+
+    # renderer: a side camera that follows the fly, for clips of each run
+    renderer = cam = None
+    clips_dir = ROOT / "outputs/walk-learning/clips"
+    if render:
+        try:
+            renderer = mujoco.Renderer(m, height=280, width=440)
+            cam = mujoco.MjvCamera(); mujoco.mjv_defaultCamera(cam)
+            cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+            cam.distance = 9.0; cam.azimuth = 90.0; cam.elevation = -18.0
+            clips_dir.mkdir(parents=True, exist_ok=True)
+            import imageio.v2 as imageio  # noqa: F401
+        except Exception as exc:
+            print("render disabled:", repr(exc)[:100]); render = False
 
     def ctrl_index(name):
         return mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"f/{name}-position")
@@ -118,26 +134,29 @@ def main() -> int:
     session_id = time.strftime("%Y%m%dT%H%M%SZ")
     live_path = out / "current.json"
 
-    def write_live(status, history, best):
+    def write_live(status, history, best, clips):
         try:
+            best_ep = max(clips, key=lambda c: c["forward"]) if clips else None
             live_path.write_text(json.dumps({
                 "session": session_id, "status": status, "episodes_planned": args.episodes,
                 "episode": len(history), "forward_per_episode": [round(x, 2) for x in history],
                 "best": round(best, 2), "premotor_synapses": int(len(pre_edges)),
-                "reward": "octopamine (forward motion)", "ts": time.time()}), encoding="utf-8")
+                "reward": "octopamine (forward motion)", "clips": clips,
+                "best_clip": best_ep["clip"] if best_ep else "", "ts": time.time()}), encoding="utf-8")
         except Exception:
             pass
 
     log(f"learn-to-walk: {args.episodes} episodes, {len(pre_edges)} premotor synapses, octopamine reward", kind="run")
     print(f"start: {args.episodes} episodes; premotor synapses {len(pre_edges)}; reward via {len(octo)} octopamine cells")
-    history = []
-    write_live("running", history, 0.0)
+    history = []; clips = []
+    write_live("running", history, 0.0, clips)
     for ep in range(args.episodes):
         # reset body and brain state
         d.qpos[:] = home_qpos; d.qvel[:] = home_qvel; mujoco.mj_forward(m, d)
         damping.reset() if hasattr(damping, "reset") else None
         noise = np.zeros(len(motor)); elig[:] = 0.0
         x_start = float(d.qpos[0]); prev_x = x_start; total_reward = 0.0
+        frames = []
         for b in range(bins):
             noise = alpha_noise * noise + (1 - alpha_noise) * rng.normal(0, EXPLORE_SD, len(motor))
             cur = walk_vec.copy(); cur[motor] += noise.astype(np.float32)
@@ -151,6 +170,10 @@ def main() -> int:
                 d.ctrl[idx] = neutral[idx] + GAIN * net
             for _ in range(BODY_STEPS_PER_BIN):
                 mujoco.mj_step(m, d)
+            if render and (b % 2 == 0):  # ~50 fps of a 3 s episode -> ~30 frames
+                cam.lookat[:] = d.qpos[:3]
+                renderer.update_scene(d, cam)
+                frames.append(renderer.render().copy())
             x = float(d.qpos[0]); dx = x - prev_x; prev_x = x
             reward = dx  # forward progress (mm) this bin
             total_reward += reward
@@ -164,20 +187,33 @@ def main() -> int:
         forward = float(d.qpos[0]) - x_start
         history.append(forward)
         best = max(history)
+        clip_rel = ""
+        if render and frames:
+            try:
+                import imageio.v2 as imageio
+                clip_name = f"{session_id}-ep{ep+1:02d}.mp4"
+                imageio.mimsave(clips_dir / clip_name, frames, fps=30, quality=6, macro_block_size=8)
+                clip_rel = f"walk-learning/clips/{clip_name}"
+            except Exception as exc:
+                print("clip save failed:", repr(exc)[:80])
+        clips.append({"ep": ep + 1, "forward": round(forward, 2), "clip": clip_rel})
         log(f"walk episode {ep+1}/{args.episodes}: forward {forward:+.2f} mm (best {best:+.2f})", kind="gait",
             ep=ep + 1, forward=round(forward, 2), best=round(best, 2))
-        print(f"  episode {ep+1:2d}: forward {forward:+.3f} mm | reward {total_reward:+.3f} | best {best:+.3f}")
-        write_live("running", history, best)
+        print(f"  episode {ep+1:2d}: forward {forward:+.3f} mm | reward {total_reward:+.3f} | best {best:+.3f}"
+              f"{'  clip:'+clip_rel if clip_rel else ''}")
+        write_live("running", history, best, clips)
     best = max(history) if history else 0.0
-    write_live("complete", history, best)
+    write_live("complete", history, best, clips)
     np.savez(out / (session_id + ".npz"), forward=np.asarray(history))
     # append to the session history the dashboard shows
     try:
+        best_ep = max(clips, key=lambda c: c["forward"]) if clips else None
         hist_file = out / "history.json"
         prior = json.loads(hist_file.read_text(encoding="utf-8")) if hist_file.exists() else []
         prior.append({"session": session_id, "episodes": len(history), "best": round(best, 2),
                       "final": round(history[-1], 2) if history else 0.0,
-                      "forward_per_episode": [round(x, 2) for x in history], "ts": time.time()})
+                      "forward_per_episode": [round(x, 2) for x in history],
+                      "best_clip": best_ep["clip"] if best_ep else "", "ts": time.time()})
         hist_file.write_text(json.dumps(prior[-40:]), encoding="utf-8")
     except Exception:
         pass

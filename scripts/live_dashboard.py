@@ -245,16 +245,22 @@ function renderWalk(wk){
   if(!c && !hist.length){el.innerHTML="";return;}
   const live=c && c.status==="running" && (Date.now()/1000-c.ts)<8;
   const arr=c?c.forward_per_episode:[];
+  const bestClip=(c&&c.best_clip)||(hist[0]&&hist[0].best_clip)||"";
+  const vid=bestClip?`<video src="/clip/${bestClip.replace('walk-learning/','walk-learning/')}" autoplay loop muted playsinline
+     style="width:100%;max-width:440px;border-radius:10px;border:1px solid var(--line);background:#000"></video>`
+    :`<div style="color:var(--quiet);font-family:var(--mono);font-size:12.5px;padding:20px 0">no clip yet — the fly renders once a run finishes an episode</div>`;
   let rows=hist.map(s=>`<div class=row><span class="tag c">${s.episodes} ep</span>
-    <span class=desc>best <b style=color:var(--good)>${s.best>=0?'+':''}${s.best}</b> mm ${spark(s.forward_per_episode,120,22)}</span>
+    <span class=desc>best <b style=color:var(--good)>${s.best>=0?'+':''}${s.best}</b> mm ${spark(s.forward_per_episode,120,22)}
+      ${s.best_clip?`&middot; <a href="/clip/${s.best_clip}" target=_blank style=color:var(--sensory)>clip</a>`:''}</span>
     <span class=st style=color:var(--quiet)>${s.session||''}</span></div>`).join("");
   el.innerHTML=`<div class=now>
     <div class=eyebrow>${live?'now learning to walk':'learn to walk'} &middot; octopamine reward${live?' &nbsp;<span class=spin></span>':''}</div>
-    <h2>Forward distance per try${live?'':''}</h2>
-    <div class=meta><span>${c?`episode ${c.episode}/${c.episodes_planned}`:''}</span>${c?`<span>best ${c.best>=0?'+':''}${c.best} mm</span>`:''}${c?`<span>${c.premotor_synapses} synapses learning</span>`:''}</div>
+    <h2>The fly, best try</h2>
+    <div class=meta><span>${c?`episode ${c.episode}/${c.episodes_planned}`:''}</span>${c?`<span>best ${c.best>=0?'+':''}${c.best} mm forward</span>`:''}${c?`<span>${c.premotor_synapses} synapses learning</span>`:''}</div>
+    <div style="margin-top:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px">${vid}</div>
     <div style="margin-top:14px">${spark(arr,Math.min(520,arr.length*40||40),90)}</div>
     <div class=legend>green dot = moved forward that try &middot; amber = drifted back &middot; the fly keeps the tries that carried it forward</div>
-    ${rows?`<div class=feed style=margin-top:16px><h3>Past sessions</h3>${rows}</div>`:''}
+    ${rows?`<div class=feed style=margin-top:16px><h3>Past sessions &middot; replay clips</h3>${rows}</div>`:''}
   </div>`;
 }
 async function tick(){
@@ -277,12 +283,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
             self.end_headers(); self.wfile.write(body)
+        elif self.path.startswith("/clip/"):
+            self._serve_clip(self.path[len("/clip/"):])
         elif self.path in ("/", "/index.html"):
             body = PAGE.encode("utf-8")
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         else:
             self.send_response(404); self.end_headers()
+
+    def _serve_clip(self, rel):
+        from urllib.parse import unquote
+        rel = unquote(rel)
+        base = (ROOT / "outputs").resolve()
+        target = (ROOT / "outputs" / rel).resolve()
+        if not str(target).startswith(str(base)) or not target.is_file() or target.suffix != ".mp4":
+            self.send_response(404); self.end_headers(); return
+        data = target.read_bytes()
+        self.send_response(200); self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(data))); self.send_header("Cache-Control", "no-store")
+        self.end_headers(); self.wfile.write(data)
 
 
 def main():
