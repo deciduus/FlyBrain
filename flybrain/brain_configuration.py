@@ -94,6 +94,12 @@ def configure_brain(plan: dict[str, Any], model: Any, graph_path: Path, *, dampi
         edges = mod_rule(ROOT, ids, ptr)
         model.weight[edges] = np.float32(0.0)
         record["modulator_fast_weight_zero"] = {"edges": int(len(edges))}
+    if plan.get("orn_pn_uniform_mv") is not None:
+        sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
+        edges = np.flatnonzero((classes == "olfactory")[sources] & (classes == "ALPN")[post])
+        v = np.float32(float(plan["orn_pn_uniform_mv"]))
+        model.weight[edges] = np.where(model.weight[edges] > 0, v, model.weight[edges])
+        record["orn_pn_uniform_mv"] = {"edges": int(len(edges)), "weight": float(v)}
     if plan.get("afferent_input_zero") is not None:
         spec = plan["afferent_input_zero"]
         sel = np.isin(classes, list(spec.get('classes', [])))
