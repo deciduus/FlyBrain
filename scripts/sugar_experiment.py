@@ -114,10 +114,10 @@ def main() -> int:
         approach = float(np.clip(dist / APPROACH_MM, 0.25, 1.0))
         # near the source the two antennae smell the same, so the turn jitters -- commit forward (straighten)
         turn = TURN_GAIN * (pl - pr) / (pl + pr + 1e-6) * approach
-        # satiation: once the sugar neurons are tasting, the walk drive decays to a stop (feeding)
-        target = 0.0 if (tasting and sug > 0) else BASE_AMP * approach
+        # satiation latches: once the sugar neurons taste sugar, the fly stays and feeds (walk stops for good)
         if tasting and sug > 0 and tasted_at is None:
             tasted_at = round(wnd * CONTROL_MS / 1000, 2)
+        target = 0.0 if tasted_at is not None else BASE_AMP * approach
         drive_state = alpha_sat * drive_state + (1 - alpha_sat) * target
         signal = np.array([np.clip(drive_state - turn, 0.0, 1.4), np.clip(drive_state + turn, 0.0, 1.4)])
         for _ in range(body_steps):
