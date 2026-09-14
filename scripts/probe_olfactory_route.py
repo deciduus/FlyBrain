@@ -200,8 +200,9 @@ def audited_edge_sets(root: Path, ids: np.ndarray, ptr: np.ndarray, post: np.nda
     sources = np.repeat(np.arange(len(ids)), np.diff(ptr))
     pn = classes == "ALPN"
     glom = np.array([t.split("_")[0] if t else "" for t in types])
+    _, glom_code = np.unique(glom, return_inverse=True)  # integer codes: same comparison, no per-edge string array
     pn_pn = pn[sources] & pn[post]
-    hetero = pn_pn & (glom[sources] != glom[post])
+    hetero = pn_pn & (glom_code[sources] != glom_code[post])
     ln = classes == "ALLN"
     glu_ln = ln & (consensus == "glutamate")
     eln = ln & (consensus == "acetylcholine")
