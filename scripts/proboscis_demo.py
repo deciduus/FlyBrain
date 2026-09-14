@@ -53,17 +53,23 @@ def _ids(m, mujoco):
             if i >= 0:
                 return i
         return -1
-    aid = find(mujoco.mjtObj.mjOBJ_ACTUATOR, "proboscis_motor", "f/proboscis_motor")
-    jid = find(mujoco.mjtObj.mjOBJ_JOINT, "proboscis_extend", "f/proboscis_extend")
-    hid = find(mujoco.mjtObj.mjOBJ_BODY, "f/c_head", "c_head")
-    return aid, jid, hid
+    aid = find(mujoco.mjtObj.mjOBJ_ACTUATOR, "f/proboscis_motor", "proboscis_motor")
+    jid = find(mujoco.mjtObj.mjOBJ_JOINT, "f/proboscis_extend", "proboscis_extend")
+    rid = find(mujoco.mjtObj.mjOBJ_BODY, "f/c_rostrum", "c_rostrum")
+    return aid, jid, rid
 
 
-def _head_cam(mujoco, m, d, hid, azimuth):
+def _mouth_cam(mujoco, azimuth=270.0):
     cam = mujoco.MjvCamera(); mujoco.mjv_defaultCamera(cam)
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-    cam.distance = 1.6; cam.azimuth = azimuth; cam.elevation = -8.0
+    cam.distance = 1.25; cam.azimuth = azimuth; cam.elevation = -3.0
     return cam
+
+
+def _look_mouth(cam, d, rid):
+    look = d.xpos[rid].copy(); look[2] -= 0.25   # aim a little below the rostrum, at the proboscis
+    if np.all(np.isfinite(look)):
+        cam.lookat[:] = look
 
 
 def main() -> int:
@@ -97,11 +103,11 @@ def main() -> int:
     steps = PreprogrammedSteps()
     reader.apply(steps.default_pose, np.ones(6, dtype=bool))
     sim.warmup()
-    aid, jid, hid = _ids(m, mujoco)
+    aid, jid, rid = _ids(m, mujoco)
     qadr = int(m.jnt_qposadr[jid]); m.dof_damping[int(m.jnt_dofadr[jid])] = 0.03
     m.vis.quality.shadowsize = 8192
     renderer = mujoco.Renderer(m, height=520, width=680)
-    cam = _head_cam(mujoco, m, d, hid, azimuth=70.0)
+    cam = _mouth_cam(mujoco)
     body_steps = int(round(CONTROL_MS / 1000 / sim.timestep))
     framesA = []; peak = 0.0
     # two slow extend/retract cycles
@@ -113,11 +119,12 @@ def main() -> int:
             d.ctrl[aid] = tgt
             mujoco.mj_step(m, d)
         peak = max(peak, float(d.qpos[qadr]))
-        cam.lookat[:] = d.xpos[hid]
+        _look_mouth(cam, d, rid)
         renderer.update_scene(d, cam); framesA.append(renderer.render().copy())
     pathA = out / (stamp + "-proboscis-motion.mp4")
     imageio.mimsave(pathA, framesA, fps=fps, quality=7, macro_block_size=8)
     print(f"CLIP A proboscis motion alone: peak {peak:.2f} rad -> {pathA}")
+    renderer.close()  # free the GL context before the second scene, else the next renderer renders black
 
     # ---------- CLIP B: feeding in action, close up ----------
     fly = make_locomotion_fly(name="f", add_adhesion=True)
@@ -128,24 +135,27 @@ def main() -> int:
     rng = np.random.default_rng(5)
     sugar_names = []
     for i in range(10):
-        r = rng.uniform(0, 0.5); th = rng.uniform(0, 6.283); s = float(rng.uniform(0.10, 0.2))
+        r = rng.uniform(0, 0.35); th = rng.uniform(0, 6.283); s = float(rng.uniform(0.09, 0.16))
         nm = "sugar" if i == 0 else f"sugar_grain{i}"
         gm = world.mjcf_root.worldbody.add_geom(type=GEOM_TYPES["box"], name=nm, material="sugar_white",
-                                                pos=(0.55 + r * np.cos(th), r * np.sin(th), s), size=(s, s, s),
+                                                pos=(1.05 + r * np.cos(th), r * np.sin(th), s), size=(s, s, s),
                                                 contype=1, conaffinity=1)
         world.ground_geoms.append(gm); sugar_names.append(nm)
+    # foot-only contact here: the standing fly must not spawn-collide its body with the sugar (that explodes
+    # the sim). Body-vs-sugar collision is proven in the walking run; this close-up only needs the proboscis.
     world.add_fly(fly, [0, 0, 0.8], Rotation3D("quat", [1, 0, 0, 0]),
-                  bodysegs_with_ground_contact=ContactBodiesPreset.ALL, add_ground_contact_sensors=False)
+                  bodysegs_with_ground_contact=ContactBodiesPreset.TIBIA_TARSUS_ONLY, add_ground_contact_sensors=False)
     sim = Simulation(world); m, d = sim.mj_model, sim.mj_data
     reader = FastObservationReader(sim, fly)
     steps = PreprogrammedSteps()
     reader.apply(steps.default_pose, np.ones(6, dtype=bool)); sim.warmup()
-    aid, jid, hid = _ids(m, mujoco)
+    aid, jid, rid = _ids(m, mujoco)
     qadr = int(m.jnt_qposadr[jid]); m.dof_damping[int(m.jnt_dofadr[jid])] = 0.03
     sugar_gids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, nm) for nm in sugar_names]
     m.vis.quality.shadowsize = 8192
     renderer = mujoco.Renderer(m, height=520, width=680)
-    cam = _head_cam(mujoco, m, d, hid, azimuth=70.0)
+    cam = _mouth_cam(mujoco)
+    body_steps = int(round(CONTROL_MS / 1000 / sim.timestep))
     sugar0 = sum(float(m.geom_size[g][0]) for g in sugar_gids)
     framesB = []
     # settle briefly, then extend and feed
@@ -159,7 +169,7 @@ def main() -> int:
             for g in sugar_gids:
                 m.geom_size[g] *= 0.94
                 m.geom_rgba[g][3] = max(0.0, float(m.geom_rgba[g][3]) - 0.02)
-        cam.lookat[:] = d.xpos[hid]
+        _look_mouth(cam, d, rid)
         renderer.update_scene(d, cam); framesB.append(renderer.render().copy())
     sugar1 = sum(float(m.geom_size[g][0]) for g in sugar_gids)
     eaten = 100.0 * (1.0 - sugar1 / (sugar0 + 1e-9))
