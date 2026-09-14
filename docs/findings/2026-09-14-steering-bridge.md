@@ -23,3 +23,17 @@ The honest current bridge reads the deepest layer that carries a clean signal: t
 ## Next
 
 Trace the measured chemotaxis steering pathway (antennal lobe -> lateral horn -> descending; not the mushroom body, which is for learned odor value) and calibrate those specific hops, then re-probe whether the descending neurons carry a clean odor-side signal. Until then, the PN readout is the honest deepest bridge point.
+
+## Pinpoint: the signal dies at the projection-neuron -> lateral-horn hop
+
+Lateral steering swing (odor-left minus odor-right of the L-R activity difference) per layer:
+
+| layer | n | swing (Hz) |
+|---|---|---|
+| projection neurons (ALPN) | 686 | +26.2 |
+| lateral horn (LH-typed) | 2028 | +1.3 |
+| MBON | 97 | +1.0 |
+| descending | 1304 | +0.2 |
+| central-brain intrinsic | 32080 | +0.9 |
+
+The lateral odor signal collapses ~20-fold in the single PN -> lateral-horn hop and is flat thereafter. Two readings, to be distinguished next: (a) the PN -> lateral-horn weights are uncalibrated (source per-contact gain) and under-drive the lateral horn, so the signal is lost artefactually; or (b) the lateral horn genuinely integrates odor for identity/value and the bilateral steering comparison is an early computation that lives at the projection neurons. Under (b), reading the PN left-right difference is the biologically correct bridge point, not a shortcut. Deciding between (a) and (b) is the concrete next experiment: calibrate the PN -> lateral-horn hop against a measured lateral-horn odor response and re-probe the swing.
