@@ -24,7 +24,8 @@ if str(ROOT) not in sys.path:
 
 from flybrain.brain_configuration import configure_brain, load_configuration
 from flybrain.brain_probe import file_sha256, import_native_brain, write_json
-from flybrain.odor_world import ReceptorIndex
+from flybrain.odor_world import ReceptorIndex, pulse_current_series
+from flybrain.timing_plasticity import restore_weights
 from scripts.probe_olfactory_route import background_currents, load_annotations
 
 
@@ -48,6 +49,14 @@ def run(plan_path: Path, output: Path) -> dict:
     background, background_record = background_currents(config, int(model.n), types, classes, receptors)
     drive = np.ascontiguousarray(background, dtype=np.float32)
     dt = float(plan["step_ms"])
+    if plan.get("restore_weights") is not None:
+        restore_weights(model, ROOT / plan["restore_weights"])  # potentiated KC-to-MBON weights from a conditioning arm
+    odor = None
+    if plan.get("odor") is not None:
+        o = plan["odor"]
+        vectors, _ = pulse_current_series(receptors, o["orn_type"], float(o["onset_ms"]), float(o["duration_ms"]),
+                                          float(o["peak_rate_hz"]), dt, tail_ms=0.0)
+        odor = (int(o["start_ms"] // dt), vectors)  # bins from run start at which the series begins
     window = int(plan["window_ms"] // dt)
     windows = int(plan["duration_ms"] // plan["window_ms"])
     groups = {name: np.flatnonzero(classes == name) for name in plan["classes"]}
@@ -60,8 +69,13 @@ def run(plan_path: Path, output: Path) -> dict:
     all_counts = np.zeros((windows, int(model.n)), dtype=np.int32)  # every cell, every window
     for w in range(windows):
         acc = np.zeros(int(model.n), dtype=np.int64)
-        for _ in range(window):
-            observed, _ = damping.step_with_current(drive, dt)
+        for b in range(window):
+            step_drive = drive
+            if odor is not None:
+                row = w * window + b - odor[0]
+                if 0 <= row < len(odor[1]):
+                    step_drive = np.ascontiguousarray(odor[1][row] + background, dtype=np.float32)
+            observed, _ = damping.step_with_current(step_drive, dt)
             acc += observed
         seconds = plan["window_ms"] / 1000.0
         all_counts[w] = acc
