@@ -113,9 +113,25 @@ def main() -> int:
     alpha_noise = np.exp(-BRAIN_BIN_MS / 1000 / NOISE_TAU)
     alpha_elig = np.exp(-BRAIN_BIN_MS / 1000 / ELIG_TAU)
 
+    import json
+    out = ROOT / "outputs/walk-learning"; out.mkdir(parents=True, exist_ok=True)
+    session_id = time.strftime("%Y%m%dT%H%M%SZ")
+    live_path = out / "current.json"
+
+    def write_live(status, history, best):
+        try:
+            live_path.write_text(json.dumps({
+                "session": session_id, "status": status, "episodes_planned": args.episodes,
+                "episode": len(history), "forward_per_episode": [round(x, 2) for x in history],
+                "best": round(best, 2), "premotor_synapses": int(len(pre_edges)),
+                "reward": "octopamine (forward motion)", "ts": time.time()}), encoding="utf-8")
+        except Exception:
+            pass
+
     log(f"learn-to-walk: {args.episodes} episodes, {len(pre_edges)} premotor synapses, octopamine reward", kind="run")
     print(f"start: {args.episodes} episodes; premotor synapses {len(pre_edges)}; reward via {len(octo)} octopamine cells")
     history = []
+    write_live("running", history, 0.0)
     for ep in range(args.episodes):
         # reset body and brain state
         d.qpos[:] = home_qpos; d.qvel[:] = home_qvel; mujoco.mj_forward(m, d)
@@ -151,8 +167,21 @@ def main() -> int:
         log(f"walk episode {ep+1}/{args.episodes}: forward {forward:+.2f} mm (best {best:+.2f})", kind="gait",
             ep=ep + 1, forward=round(forward, 2), best=round(best, 2))
         print(f"  episode {ep+1:2d}: forward {forward:+.3f} mm | reward {total_reward:+.3f} | best {best:+.3f}")
-    out = ROOT / "outputs/walk-learning"; out.mkdir(parents=True, exist_ok=True)
-    np.savez(out / (time.strftime("%Y%m%dT%H%M%SZ") + ".npz"), forward=np.asarray(history))
+        write_live("running", history, best)
+    best = max(history) if history else 0.0
+    write_live("complete", history, best)
+    np.savez(out / (session_id + ".npz"), forward=np.asarray(history))
+    # append to the session history the dashboard shows
+    try:
+        hist_file = out / "history.json"
+        prior = json.loads(hist_file.read_text(encoding="utf-8")) if hist_file.exists() else []
+        prior.append({"session": session_id, "episodes": len(history), "best": round(best, 2),
+                      "final": round(history[-1], 2) if history else 0.0,
+                      "forward_per_episode": [round(x, 2) for x in history], "ts": time.time()})
+        hist_file.write_text(json.dumps(prior[-40:]), encoding="utf-8")
+    except Exception:
+        pass
+    log(f"learn-to-walk done: best forward {best:+.2f} mm over {len(history)} episodes", kind="result", best=round(best, 2))
     print(f"done. forward per episode: {[round(x,2) for x in history]}")
     return 0
 

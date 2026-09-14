@@ -94,7 +94,21 @@ def _scan():
             active = s
         else:
             recent.append(s)
-    return {"active": active, "recent": recent[:8], "activity": _activity(), "ts": time.strftime("%H:%M:%S")}
+    return {"active": active, "recent": recent[:8], "activity": _activity(),
+            "walk": _walk(), "ts": time.strftime("%H:%M:%S")}
+
+
+def _walk():
+    """Live learn-to-walk session and recent history (forward mm per episode)."""
+    out = {}
+    cur = ROOT / "outputs/walk-learning/current.json"
+    hist = ROOT / "outputs/walk-learning/history.json"
+    out["current"] = _load(str(cur))
+    try:
+        out["history"] = json.loads(hist.read_text(encoding="utf-8"))[-6:][::-1] if hist.exists() else []
+    except Exception:
+        out["history"] = []
+    return out
 
 
 def _activity():
@@ -153,6 +167,7 @@ border:1px solid var(--line);border-radius:10px;padding:11px 14px}
 <div class=head><div><div class=eyebrow>Virtual fly &middot; run monitor</div><h1>FlyBrain Live</h1></div>
 <div class=rec><span class=dot id=dot></span><span id=clock>&mdash;</span></div></div>
 <div id=now></div>
+<div id=walk></div>
 <div class=feed><h3>Backend activity &middot; live</h3><div id=activity></div></div>
 <div class=feed><h3>Recent runs</h3><div id=feed></div></div>
 </div>
@@ -214,10 +229,38 @@ function renderActivity(list){
       <span class="st" style=color:var(--quiet)>${a.kind||''}</span></div>`;
   }).join('');
 }
+function spark(arr,w,h){
+  if(!arr||!arr.length) return "";
+  const mx=Math.max(1,...arr.map(Math.abs)); const n=arr.length;
+  const pts=arr.map((v,i)=>`${(i/(Math.max(1,n-1)))*w},${h/2 - (v/mx)*(h/2-3)}`).join(" ");
+  const zero=h/2;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+    <line x1="0" y1="${zero}" x2="${w}" y2="${zero}" stroke="var(--line)" stroke-width="1"/>
+    <polyline points="${pts}" fill="none" stroke="var(--learned)" stroke-width="2" stroke-linejoin="round"/>
+    ${arr.map((v,i)=>`<circle cx="${(i/Math.max(1,n-1))*w}" cy="${zero-(v/mx)*(zero-3)}" r="2.4" fill="${v>=0?'var(--good)':'var(--teacher)'}"/>`).join("")}</svg>`;
+}
+function renderWalk(wk){
+  const el=$("#walk");
+  const c=wk&&wk.current; const hist=(wk&&wk.history)||[];
+  if(!c && !hist.length){el.innerHTML="";return;}
+  const live=c && c.status==="running" && (Date.now()/1000-c.ts)<8;
+  const arr=c?c.forward_per_episode:[];
+  let rows=hist.map(s=>`<div class=row><span class="tag c">${s.episodes} ep</span>
+    <span class=desc>best <b style=color:var(--good)>${s.best>=0?'+':''}${s.best}</b> mm ${spark(s.forward_per_episode,120,22)}</span>
+    <span class=st style=color:var(--quiet)>${s.session||''}</span></div>`).join("");
+  el.innerHTML=`<div class=now>
+    <div class=eyebrow>${live?'now learning to walk':'learn to walk'} &middot; octopamine reward${live?' &nbsp;<span class=spin></span>':''}</div>
+    <h2>Forward distance per try${live?'':''}</h2>
+    <div class=meta><span>${c?`episode ${c.episode}/${c.episodes_planned}`:''}</span>${c?`<span>best ${c.best>=0?'+':''}${c.best} mm</span>`:''}${c?`<span>${c.premotor_synapses} synapses learning</span>`:''}</div>
+    <div style="margin-top:14px">${spark(arr,Math.min(520,arr.length*40||40),90)}</div>
+    <div class=legend>green dot = moved forward that try &middot; amber = drifted back &middot; the fly keeps the tries that carried it forward</div>
+    ${rows?`<div class=feed style=margin-top:16px><h3>Past sessions</h3>${rows}</div>`:''}
+  </div>`;
+}
 async function tick(){
   try{const d=await (await fetch('/live',{cache:'no-store'})).json();
-    $("#clock").textContent=d.ts; $("#dot").className="dot"+((d.active&&d.active.live)||(d.activity&&d.activity[0]&&(Date.now()/1000-d.activity[0].ts)<8)?" on":"");
-    renderNow(d.active); renderFeed(d.recent); renderActivity(d.activity);
+    $("#clock").textContent=d.ts; $("#dot").className="dot"+((d.active&&d.active.live)||(d.walk&&d.walk.current&&d.walk.current.status==='running'&&(Date.now()/1000-d.walk.current.ts)<8)||(d.activity&&d.activity[0]&&(Date.now()/1000-d.activity[0].ts)<8)?" on":"");
+    renderNow(d.active); renderWalk(d.walk); renderFeed(d.recent); renderActivity(d.activity);
   }catch(e){$("#clock").textContent="offline";}
 }
 tick(); setInterval(tick,2000);
