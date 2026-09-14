@@ -87,7 +87,8 @@ def main() -> int:
 
     mm = np.load(ROOT / ".runtime/brain/derived/motor_map.npz", allow_pickle=False)
     cell_index = mm["cell_index"]; actuator = mm["actuator"].astype(str); sign = mm["sign"]
-    octo = mm["octo"]; motor = mm["motor"]; pre_edges = mm["pre_edges"]; pre_src = mm["pre_src"]
+    octo = mm["octo"]; motor = mm["motor"]; pre_edges = mm["pre_edges"]
+    pre_src = mm["pre_src"]; pre_post = mm["pre_post"]
 
     brain, damping = build_brain()
     mujoco, fly, sim = build_body()
@@ -150,43 +151,49 @@ def main() -> int:
     print(f"start: {args.episodes} episodes; premotor synapses {len(pre_edges)}; reward via {len(octo)} octopamine cells")
     history = []; clips = []
     write_live("running", history, 0.0, clips)
-    for ep in range(args.episodes):
-        # reset body and brain state
+    upright_h = float(home_qpos[2])          # standing thorax height
+    baseline = None                          # reward-prediction baseline (octopamine RPE reference)
+    lo_clip = -WEIGHT_CLIP * np.abs(base_w) - 1e-3
+    hi_clip = WEIGHT_CLIP * np.abs(base_w) + 1e-3
+
+    def run_episode(ep, explore, learn, render_this):
+        nonlocal baseline
         d.qpos[:] = home_qpos; d.qvel[:] = home_qvel; mujoco.mj_forward(m, d)
-        damping.reset() if hasattr(damping, "reset") else None
         noise = np.zeros(len(motor)); elig[:] = 0.0
-        x_start = float(d.qpos[0]); prev_x = x_start; total_reward = 0.0
+        x_start = float(d.qpos[0]); prev_x = x_start; reward = 0.0
         frames = []
         for b in range(bins):
-            noise = alpha_noise * noise + (1 - alpha_noise) * rng.normal(0, EXPLORE_SD, len(motor))
+            if explore:
+                noise = alpha_noise * noise + (1 - alpha_noise) * rng.normal(0, EXPLORE_SD, len(motor))
             cur = walk_vec.copy(); cur[motor] += noise.astype(np.float32)
             counts, _ = damping.step_with_current(cur, BRAIN_BIN_MS)
-            # premotor eligibility: presynaptic spikes leave a decaying trace on each premotor edge
+            # coincidence eligibility: an edge is eligible when its pre and its motor post both fired
             elig *= alpha_elig
-            elig += counts[pre_src].astype(np.float64)
-            # drive the legs
+            elig += (counts[pre_src].astype(np.float64)) * (counts[pre_post].astype(np.float64))
             for idx, group in per_actuator.items():
                 net = sum(sg * int(counts[c]) for c, sg in group) / BRAIN_BIN_MS
                 d.ctrl[idx] = neutral[idx] + GAIN * net
             for _ in range(BODY_STEPS_PER_BIN):
                 mujoco.mj_step(m, d)
-            if render and (b % 2 == 0):  # ~50 fps of a 3 s episode -> ~30 frames
-                cam.lookat[:] = d.qpos[:3]
-                renderer.update_scene(d, cam)
-                frames.append(renderer.render().copy())
+            if render_this and (b % 2 == 0):
+                cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
             x = float(d.qpos[0]); dx = x - prev_x; prev_x = x
-            reward = dx  # forward progress (mm) this bin
-            total_reward += reward
-            if abs(reward) > 1e-6:
-                # octopamine reward signal (kept for the record; the three-factor rule uses `reward` directly)
-                # three-factor plasticity: premotor weight change = LR * reward * eligibility
-                dw = (LR * reward) * elig
-                w = brain.weight[pre_edges] + dw.astype(np.float32)
-                np.clip(w, -WEIGHT_CLIP * np.abs(base_w) - 1e-3, WEIGHT_CLIP * np.abs(base_w) + 1e-3, out=w)
-                brain.weight[pre_edges] = w
+            upright = max(0.0, min(1.0, float(d.qpos[2]) / max(upright_h, 1e-6)))  # 1 standing, 0 collapsed
+            reward += dx * upright        # forward only counts while it stays up (the incentive we set)
         forward = float(d.qpos[0]) - x_start
+        if learn:
+            adv = reward if baseline is None else (reward - baseline)   # octopamine reward-prediction error
+            baseline = reward if baseline is None else 0.8 * baseline + 0.2 * reward
+            elig_n = elig / (elig.max() + 1e-9)                          # normalize the trace
+            w = brain.weight[pre_edges] + (LR * adv * elig_n).astype(np.float32)
+            np.clip(w, lo_clip, hi_clip, out=w); brain.weight[pre_edges] = w
+        return forward, reward, frames
+
+    for ep in range(args.episodes):
+        forward, reward, frames = run_episode(ep, explore=True, learn=True, render_this=render)
         history.append(forward)
         best = max(history)
+        total_reward = reward
         clip_rel = ""
         if render and frames:
             try:
@@ -217,6 +224,22 @@ def main() -> int:
         hist_file.write_text(json.dumps(prior[-40:]), encoding="utf-8")
     except Exception:
         pass
+    # retention test: knob off (no exploration, no learning). Does the trained circuit still carry it forward?
+    retention = []
+    for t in range(3):
+        fwd, _, frames = run_episode(-1, explore=False, learn=False, render_this=(render and t == 0))
+        retention.append(round(fwd, 2))
+        if render and t == 0 and frames:
+            try:
+                import imageio.v2 as imageio
+                imageio.mimsave(clips_dir / f"{session_id}-retention.mp4", frames, fps=30, quality=6, macro_block_size=8)
+            except Exception:
+                pass
+    ret_mean = float(np.mean(retention)) if retention else 0.0
+    stuck = ret_mean > 0.5 * max(best, 1e-6) and ret_mean > 1.0
+    log(f"retention (knob off): {retention} mm, {'STUCK' if stuck else 'faded'}", kind="result",
+        retention=round(ret_mean, 2), stuck=stuck)
+    print(f"retention test (exploration off, no learning): {retention} mm -> {'gait STUCK' if stuck else 'faded without the knob'}")
     log(f"learn-to-walk done: best forward {best:+.2f} mm over {len(history)} episodes", kind="result", best=round(best, 2))
     print(f"done. forward per episode: {[round(x,2) for x in history]}")
     return 0
