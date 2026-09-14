@@ -240,3 +240,12 @@ MBON-gamma1pedc resting rate 5 to 10 Hz (Hige 2015), with Kenyon cell rest
 near 0 as a check. Sweep rates 0.002 to 0.05 on the calibrated lobe
 (`olfactory-route-rest-lnprior` with APL graded); the value meeting both
 targets, or the nearest, becomes the declared scale.
+
+Sweep result (September 14, 2026, outputs/apl-graded/sweep.json): release
+scales 0.0005 to 0.05 give Kenyon cell responders 1 to 5 percent and MBON
+rest 0.7 to 3.5 Hz; APL's own depolarization rises as the scale falls, so
+the feedback loop holds total inhibition nearly constant and the targets
+cannot be reached by the scale alone. Declared scale: 0.0005, nearest to
+both targets and the first at which MBON11 responds to an odor (18 spikes
+to ORN_VA6). Kenyon cell fraction remains at the lower edge of the measured
+range; recorded as a residual.
