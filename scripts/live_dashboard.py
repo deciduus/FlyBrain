@@ -249,3 +249,47 @@ function tick(){
 }
 tick(); setInterval(tick,2000);
 </script></body></html>"""
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # quiet
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/live"):
+            body = json.dumps(_scan()).encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+        elif self.path.startswith("/clip/"):
+            self._serve_clip(self.path[len("/clip/"):])
+        elif self.path in ("/", "/index.html"):
+            body = PAGE.encode("utf-8")
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        else:
+            self.send_response(404); self.end_headers()
+
+    def _serve_clip(self, rel):
+        from urllib.parse import unquote
+        rel = unquote(rel)
+        base = (ROOT / "outputs").resolve()
+        target = (ROOT / "outputs" / rel).resolve()
+        if not str(target).startswith(str(base)) or not target.is_file() or target.suffix != ".mp4":
+            self.send_response(404); self.end_headers(); return
+        data = target.read_bytes()
+        self.send_response(200); self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(data))); self.send_header("Cache-Control", "no-store")
+        self.end_headers(); self.wfile.write(data)
+
+
+def main():
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"FlyBrain live monitor: http://{HOST}:{PORT}  (Ctrl+C to stop)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()
