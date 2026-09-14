@@ -42,7 +42,7 @@ PARAMS_DTYPE = np.dtype([
     ("presyn", "<i4"), ("er", "<f4"), ("ed", "<f4"), ("one_minus_er", "<f4"), ("f_min", "<f4"),
     ("one_minus_fmin", "<f4"), ("l_half", "<f4"), ("ln_inc", "<f4"),
     ("graded", "<i4"), ("ngraded", "<i4"), ("graded_rate", "<f4"), ("cs", "<f4"), ("cw", "<f4"),
-    ("nchanged", "<i4"), ("dmax", "<i4"), ("pad0", "<i4"), ("pad1", "<i4"),
+    ("nchanged", "<i4"), ("dmax", "<i4"), ("snap_stride", "<i8"),
 ])
 assert PARAMS_DTYPE.itemsize == 152
 
@@ -92,6 +92,58 @@ def context_and_program(device: Any) -> tuple[Any, Any]:
 
 def _f32(value: float) -> np.float32:
     return np.float32(value)
+
+
+def base_params(self: Damping, dmax: int) -> np.ndarray:
+    """Kernel parameter block from a configured Damping (shared by DampingGPU and DampingGPUBatch)."""
+    brain = self.brain
+    p = np.zeros(1, dtype=PARAMS_DTYPE)
+    dt = _f32(brain.dt)
+    p["n"] = int(brain.n)
+    p["delay"] = int(round(float(_f32(1.8) / dt)))
+    p["rfc"] = int(round(float(_f32(2.2) / dt)))
+    p["slots"] = int(p["delay"][0]) + 1
+    p["dt"] = dt
+    p["depress_factor"] = _f32(self.depress_factor)
+    p["tau_rec"] = _f32(self.tau_rec_ms)
+    p["adapt_b"] = _f32(self.adapt_b)
+    p["tau_adapt"] = _f32(self.tau_adapt_ms)
+    adapting = (self.adapt_b != 0.0) or (self.adapt_b_cell is not None)
+    p["adapting"] = int(adapting)
+    p["has_adapt_cell"] = int(self.adapt_b_cell is not None)
+    p["ngap"] = int(len(self.gap_cells))
+    slow = self.slow_fraction > 0.0
+    conductance = slow and self.slow_conductance > 0.0
+    p["slow"] = int(slow)
+    p["conductance"] = int(conductance)
+    p["slow_fraction"] = _f32(self.slow_fraction)
+    p["one_minus_sf"] = _f32(1.0) - _f32(self.slow_fraction)
+    p["tau_slow"] = _f32(self.tau_slow_ms)
+    p["v_floor"] = _f32(self.v_floor)
+    p["slow_conductance"] = _f32(self.slow_conductance)
+    p["slow_conductance_max"] = _f32(self.slow_conductance_max)
+    presyn = self.presyn_edge is not None and self.ln_cell is not None and self.presyn["l_half_hz"] > 0.0
+    p["presyn"] = int(presyn)
+    p["f_min"] = _f32(self.presyn["f_min"])
+    p["one_minus_fmin"] = _f32(1.0) - _f32(self.presyn["f_min"])
+    p["l_half"] = _f32(self.presyn["l_half_hz"]) if presyn else _f32(0.0)
+    p["ln_inc"] = (_f32(1000.0) / (_f32(self.presyn["ln_count"]) * _f32(self.presyn["tau_decay_ms"]))) if presyn else _f32(0.0)
+    p["graded"] = int(len(self.graded_cells) > 0)
+    p["ngraded"] = int(len(self.graded_cells))
+    p["graded_rate"] = _f32(self.graded_rate)
+    p["cs"] = (_f32(self.tau_slow_ms) / (_f32(20.0) - _f32(self.tau_slow_ms))) if slow else _f32(0.0)
+    p["cw"] = (_f32(self.tau_adapt_ms) / (_f32(20.0) - _f32(self.tau_adapt_ms))) if adapting else _f32(0.0)
+    p["dmax"] = dmax
+    return p
+
+
+def gap_lane_order(gap_ptr: np.ndarray) -> np.ndarray:
+    """Balanced lane assignment for the coupling fma chains: rows of 256 by descending degree, alternate rows reversed."""
+    gap_degree = np.diff(gap_ptr)
+    order = np.argsort(-gap_degree, kind="stable").astype(np.int32)
+    for row in range(1, (len(order) + WORK_GROUP - 1) // WORK_GROUP, 2):
+        order[row * WORK_GROUP:(row + 1) * WORK_GROUP] = order[row * WORK_GROUP:(row + 1) * WORK_GROUP][::-1]
+    return order
 
 
 class DampingGPU(Damping):
@@ -175,45 +227,7 @@ class DampingGPU(Damping):
         return buffer
 
     def _base_params(self) -> np.ndarray:
-        brain = self.brain
-        p = np.zeros(1, dtype=PARAMS_DTYPE)
-        dt = _f32(brain.dt)
-        p["n"] = int(brain.n)
-        p["delay"] = int(round(float(_f32(1.8) / dt)))
-        p["rfc"] = int(round(float(_f32(2.2) / dt)))
-        p["slots"] = int(p["delay"][0]) + 1
-        p["dt"] = dt
-        p["depress_factor"] = _f32(self.depress_factor)
-        p["tau_rec"] = _f32(self.tau_rec_ms)
-        p["adapt_b"] = _f32(self.adapt_b)
-        p["tau_adapt"] = _f32(self.tau_adapt_ms)
-        adapting = (self.adapt_b != 0.0) or (self.adapt_b_cell is not None)
-        p["adapting"] = int(adapting)
-        p["has_adapt_cell"] = int(self.adapt_b_cell is not None)
-        p["ngap"] = int(len(self.gap_cells))
-        slow = self.slow_fraction > 0.0
-        conductance = slow and self.slow_conductance > 0.0
-        p["slow"] = int(slow)
-        p["conductance"] = int(conductance)
-        p["slow_fraction"] = _f32(self.slow_fraction)
-        p["one_minus_sf"] = _f32(1.0) - _f32(self.slow_fraction)
-        p["tau_slow"] = _f32(self.tau_slow_ms)
-        p["v_floor"] = _f32(self.v_floor)
-        p["slow_conductance"] = _f32(self.slow_conductance)
-        p["slow_conductance_max"] = _f32(self.slow_conductance_max)
-        presyn = self.presyn_edge is not None and self.ln_cell is not None and self.presyn["l_half_hz"] > 0.0
-        p["presyn"] = int(presyn)
-        p["f_min"] = _f32(self.presyn["f_min"])
-        p["one_minus_fmin"] = _f32(1.0) - _f32(self.presyn["f_min"])
-        p["l_half"] = _f32(self.presyn["l_half_hz"]) if presyn else _f32(0.0)
-        p["ln_inc"] = (_f32(1000.0) / (_f32(self.presyn["ln_count"]) * _f32(self.presyn["tau_decay_ms"]))) if presyn else _f32(0.0)
-        p["graded"] = int(len(self.graded_cells) > 0)
-        p["ngraded"] = int(len(self.graded_cells))
-        p["graded_rate"] = _f32(self.graded_rate)
-        p["cs"] = (_f32(self.tau_slow_ms) / (_f32(20.0) - _f32(self.tau_slow_ms))) if slow else _f32(0.0)
-        p["cw"] = (_f32(self.tau_adapt_ms) / (_f32(20.0) - _f32(self.tau_adapt_ms))) if adapting else _f32(0.0)
-        p["dmax"] = self.dmax
-        return p
+        return base_params(self, self.dmax)
 
     def _upload(self) -> None:
         cl = self.cl
@@ -233,10 +247,7 @@ class DampingGPU(Damping):
         self._buf("gap_post", self.gap_post)
         self._buf("gap_coef", self.gap_coef)
         gap_degree = np.diff(self.gap_ptr)
-        order = np.argsort(-gap_degree, kind="stable").astype(np.int32)  # balanced lane assignment for the fma chains
-        for row in range(1, (len(order) + WORK_GROUP - 1) // WORK_GROUP, 2):
-            order[row * WORK_GROUP:(row + 1) * WORK_GROUP] = order[row * WORK_GROUP:(row + 1) * WORK_GROUP][::-1]
-        self._buf("gap_order", order)
+        self._buf("gap_order", gap_lane_order(self.gap_ptr))
         self._buf("gap_cell_of_edge", np.repeat(self.gap_cells, gap_degree).astype(np.int32))
         self._scratch("gap_x", 4 * len(self.gap_post))
         self._buf("slow_flag", self.slow_flag)
@@ -274,7 +285,10 @@ class DampingGPU(Damping):
         self._buf("cflag", cflag)
         self._scratch("qoff", 8 * (n + 1)); self._scratch("xq", 4 * n)
         self._scratch("changed", 4 * n); self._scratch("changed_drive", 4 * n)
-        self._scratch("status", 4)
+        self._scratch("status", 8)
+        self._buf("slot_map", np.zeros(1, dtype=np.int32))
+        self._buf("changed_off", np.zeros(2, dtype=np.int32))
+        self._scratch("snap", 8)
         self._scratch("prof", 8 * 32)
         self._scratch("trace_log", 8 * 64); self._scratch("f_override", 4 * 64)
         self._trace_capacity = 64
@@ -351,7 +365,6 @@ class DampingGPU(Damping):
         n = int(self.brain.n)
         cl.enqueue_copy(self.queue, b["params"], params)
         cl.enqueue_copy(self.queue, b["f_override"], f_override)
-        cl.enqueue_fill_buffer(self.queue, b["counts"], np.uint8(0), 0, 4 * n)
         self._advance(
             self.queue, (WORK_GROUP,), (WORK_GROUP,),
             b["params"], b["ptr"], b["post"], b["weight"], b["v"], b["g"], b["refractory"], b["drive"],
@@ -364,9 +377,10 @@ class DampingGPU(Damping):
             b["akey"], b["head"], b["nxt"], b["touched"],
             b["del_j"], b["del_w"], b["del_s"], b["del_e"], b["del_q"],
             b["clist"], b["ccount"], b["cflag"],
-            b["qoff"], b["xq"], b["trace_log"], b["f_override"], b["status"], b["prof"])
+            b["qoff"], b["xq"], b["trace_log"], b["f_override"], b["status"], b["prof"],
+            np.int32(0), b["slot_map"], np.int32(0), b["changed_off"], b["snap"])
         counts = np.zeros(n, dtype=np.int32)
-        status = np.zeros(1, dtype=np.int32)
+        status = np.zeros(2, dtype=np.int32)
         trace = np.zeros(2 * steps, dtype=np.float32)
         cl.enqueue_copy(self.queue, counts, b["counts"])
         cl.enqueue_copy(self.queue, status, b["status"])
@@ -401,6 +415,7 @@ class DampingGPU(Damping):
         params = self._base_params()
         params["steps"] = steps
         params["nchanged"] = int(len(changed))
+        cl.enqueue_copy(self.queue, b["changed_off"], np.asarray([0, len(changed)], dtype=np.int32))
         params["er"], params["ed"], params["one_minus_er"] = self._er, self._ed, np.float32(1.0) - self._er
         presyn = bool(params["presyn"][0])
         f_override = np.full(steps, np.nan, dtype=np.float32)

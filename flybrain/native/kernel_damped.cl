@@ -1,7 +1,10 @@
 // FlyBrain damped kernel, OpenCL port of flybrain/native/kernel_damped.cpp.
 //
-// One persistent work-group (256 lanes) advances a whole bin (steps ticks) in a
-// single launch. Every floating-point operation reproduces the CPU binary
+// One persistent work-group (256 lanes) advances a whole bin (steps ticks) of one
+// brain in a single launch; a batched launch runs one work-group per brain
+// (get_group_id -> slot_map -> brain index), every brain with its own private
+// state and weight array at brain * stride, all brains sharing the read-only
+// graph. Brains never interact, so work-group barriers suffice. Every floating-point operation reproduces the CPU binary
 // (.runtime/brain/flybrain-native/libneural_damped.dll) bit for bit:
 //   * the 19 fused multiply-adds the CPU compiler emitted are written as
 //     explicit fma() at the same sites, and FP_CONTRACT is OFF elsewhere;
@@ -24,6 +27,10 @@
 #define STATUS_OK 0
 #define STATUS_DELIVERY_OVERFLOW 1
 #define STATUS_GRADED_OVERFLOW 2
+#define MODE_SNAPSHOT 1
+#define MODE_RESTORE 2
+#define ALIGN8(x) ((((size_t)(x)) + 7) & ~(size_t)7)
+#define COPY_N(dst, src, count) for (size_t k_ = lid; k_ < (size_t)(count); k_ += W) (dst)[k_] = (src)[k_];
 
 typedef struct {
   int n; int steps; int delay; int rfc; int slots;
@@ -32,7 +39,7 @@ typedef struct {
   float slow_fraction; float one_minus_sf; float tau_slow; float v_floor; float slow_conductance; float slow_conductance_max;
   int presyn; float er; float ed; float one_minus_er; float f_min; float one_minus_fmin; float l_half; float ln_inc;
   int graded; int ngraded; float graded_rate; float cs; float cw;
-  int nchanged; int dmax; int pad0; int pad1;
+  int nchanged; int dmax; long snap_stride;
 } Params;
 
 // ---- musl expf (src/math/expf.c, FreeBSD lineage), the routine inlined in the CPU binary.
@@ -89,6 +96,12 @@ __kernel void init_tables(__global const Params* Pp, __global float* tables, __g
 __kernel void probe_expf(__global const float* x, __global float* y, int count) {
   const int gid = get_global_id(0);
   if (gid < count) y[gid] = expf_musl(x[gid]);
+}
+
+// Plastic weight edits for one brain: weight[offset + idx[k]] = val[k] (host rules edit a few thousand edges per bin).
+__kernel void scatter_weights(__global float* weight, __global const long* idx, __global const float* val, int count, long offset) {
+  const int gid = get_global_id(0);
+  if (gid < count) weight[offset + idx[gid]] = val[gid];
 }
 
 // ---- per-cell state in registers: loads are issued together, the arithmetic runs on the copy, stores follow.
@@ -216,22 +229,72 @@ void advance_bin(__global const Params* restrict Pp,
   GPTR(ulong, akey), GPTR(int, head), GPTR(int, nxt), GPTR(int, touched),
   GPTR(int, del_j), GPTR(float, del_w), GPTR(uchar, del_s), GPTR(long, del_e), GPTR(int, del_q),
   GPTR(int, clist), GPTR(int, ccount), GPTR(uchar, cflag),
-  GPTR(long, qoff), GPTR(float, xq), GPTR(float, trace_log), GPTR(const float, f_override), GPTR(int, status), GPTR(ulong, prof))
+  GPTR(long, qoff), GPTR(float, xq), GPTR(float, trace_log), GPTR(const float, f_override), GPTR(int, status), GPTR(ulong, prof),
+  int b0, GPTR(const int, slot_map), int mode, GPTR(const int, changed_off), GPTR(char, snap))
 {
   const int lid = get_local_id(0);
   __local float l_tables[4096];
   __local int l_qoff[QOFF_LOCAL];  // offsets fit in int (D <= dmax)
-  __local int l_nactive, l_carry, l_qc, l_ntouched, l_D, l_status, l_ccount;
+  __local int l_nactive, l_carry, l_qc, l_ntouched, l_D, l_status, l_ccount, l_maxD;
   __local long l_qtotal;
   __local float l_ln_f;
   __local int l_gr_on[MAXGRADED]; __local float l_gr_r[MAXGRADED]; __local long l_goff[MAXGRADED + 1];
   const Params P = *Pp;
   const int n = P.n;
   const int ngap_edges = P.ngap > 0 ? (int)gap_ptr[P.ngap] : 0;
+  // ---- this work-group's brain: every private array lives at brain * stride
+  const int b = slot_map[b0 + (int)get_group_id(0)];
+  {
+    const size_t bn = (size_t)b * (size_t)n;
+    v += bn; g += bn; refractory += bn; drive += bn; counts += bn; active += bn; flags += bn; last += bn;
+    resource += bn; resource_time += bn; adapt += bn; gap_current += bn; g2 += bn; akey += bn; head += bn;
+    cflag += bn; clist += bn; xq += bn;
+    qoff += (size_t)b * (size_t)(n + 1);
+    weight += (size_t)b * (size_t)ptr[n];
+    queue += (size_t)b * (size_t)P.slots * (size_t)n; queue_count += (size_t)b * (size_t)P.slots;
+    clock_g += b; nactive_g += b; ccount += b; status += 2 * b; ln_trace += 3 * b;
+    gap_x += (size_t)b * (size_t)ngap_edges;
+    const size_t bd = (size_t)b * (size_t)P.dmax;
+    nxt += bd; touched += bd; del_j += bd; del_w += bd; del_s += bd; del_e += bd; del_q += bd;
+    trace_log += (size_t)b * 2 * (size_t)P.steps; f_override += (size_t)b * (size_t)P.steps;
+    prof += 32 * b;
+  }
+  for (int k = lid; k < n; k += W) counts[k] = 0;
+  if (mode != 0) {
+    // ---- bin-start snapshot of the private state (MODE_SNAPSHOT) or its restore (MODE_RESTORE), same layout as the host
+    __global char* sp = snap + (size_t)b * (size_t)P.snap_stride;
+    #define SECTION(T, name, count) __global T* s_##name = (__global T*)sp; sp += ALIGN8(sizeof(T) * (size_t)(count));
+    SECTION(float, v, n) SECTION(float, g, n) SECTION(float, g2, n) SECTION(short, refractory, n) SECTION(long, last, n)
+    SECTION(float, adapt, n) SECTION(float, resource, n) SECTION(long, resource_time, n) SECTION(float, gap_current, n)
+    SECTION(uchar, flags, n) SECTION(int, active, n) SECTION(int, queue, (size_t)P.slots * n) SECTION(int, queue_count, P.slots)
+    SECTION(float, ln_trace, 3) SECTION(long, clock, 1) SECTION(float, drive, n) SECTION(int, clist, n) SECTION(uchar, cflag, n)
+    SECTION(int, nactive, 1) SECTION(int, ccount, 1)
+    #undef SECTION
+    if (mode == MODE_SNAPSHOT) {
+      COPY_N(s_v, v, n) COPY_N(s_g, g, n) COPY_N(s_g2, g2, n) COPY_N(s_refractory, refractory, n) COPY_N(s_last, last, n)
+      COPY_N(s_adapt, adapt, n) COPY_N(s_resource, resource, n) COPY_N(s_resource_time, resource_time, n)
+      COPY_N(s_gap_current, gap_current, n) COPY_N(s_flags, flags, n) COPY_N(s_active, active, *nactive_g)
+      for (int q = 0; q < P.slots; q++) { COPY_N(s_queue + (size_t)q * n, queue + (size_t)q * n, queue_count[q]) }
+      COPY_N(s_queue_count, queue_count, P.slots) COPY_N(s_ln_trace, ln_trace, 3) COPY_N(s_drive, drive, n)
+      COPY_N(s_clist, clist, *ccount) COPY_N(s_cflag, cflag, n)
+      if (lid == 0) { s_clock[0] = *clock_g; s_nactive[0] = *nactive_g; s_ccount[0] = *ccount; }
+    } else {
+      COPY_N(v, s_v, n) COPY_N(g, s_g, n) COPY_N(g2, s_g2, n) COPY_N(refractory, s_refractory, n) COPY_N(last, s_last, n)
+      COPY_N(adapt, s_adapt, n) COPY_N(resource, s_resource, n) COPY_N(resource_time, s_resource_time, n)
+      COPY_N(gap_current, s_gap_current, n) COPY_N(flags, s_flags, n) COPY_N(active, s_active, s_nactive[0])
+      for (int q = 0; q < P.slots; q++) { COPY_N(queue + (size_t)q * n, s_queue + (size_t)q * n, s_queue_count[q]) }
+      COPY_N(queue_count, s_queue_count, P.slots) COPY_N(ln_trace, s_ln_trace, 3) COPY_N(drive, s_drive, n)
+      COPY_N(clist, s_clist, s_ccount[0]) COPY_N(cflag, s_cflag, n)
+      for (int k = lid; k < n; k += W) { akey[k] = 0; head[k] = -1; }
+      if (lid == 0) { *clock_g = s_clock[0]; *nactive_g = s_nactive[0]; *ccount = s_ccount[0]; }
+    }
+    BARRIER;
+  }
+  const int ch0 = changed_off[b], nchanged = changed_off[b + 1] - ch0;
   for (int k = lid; k < 4096; k += W) l_tables[k] = tables[k];
   if (lid <= P.ngraded) l_goff[lid] = P.graded ? graded_off[lid] : 0;
   Tables T; T.av = l_tables; T.ag = l_tables + 1024; T.aw = l_tables + 2048; T.as = l_tables + 3072;
-  if (lid == 0) { l_nactive = *nactive_g; l_status = STATUS_OK; l_carry = 0; l_ccount = *ccount; }
+  if (lid == 0) { l_nactive = *nactive_g; l_status = STATUS_OK; l_carry = 0; l_ccount = *ccount; l_maxD = 0; }
   BARRIER;
   long c = *clock_g;
 #ifdef PROFILE
@@ -239,12 +302,12 @@ void advance_bin(__global const Params* restrict Pp,
 #endif
 
   // ---- bin start: drive changes (index order, host-sorted), lazy evolve under the old drive
-  for (int base = 0; base < P.nchanged; base += W) {
+  for (int base = 0; base < nchanged; base += W) {
     const int k = base + lid; int is_new = 0; int i = -1;
-    if (k < P.nchanged) {
-      i = changed[k];
+    if (k < nchanged) {
+      i = changed[ch0 + k];
       evolve(&P, &T, i, c - 1, drive[i], last, CELL_ARGS);
-      drive[i] = changed_drive[k];
+      drive[i] = changed_drive[ch0 + k];
       is_new = flags[i] == 0;
     }
     const int pos = work_group_scan_exclusive_add(is_new);
@@ -433,7 +496,7 @@ void advance_bin(__global const Params* restrict Pp,
         if (lid == W - 1) l_qtotal += pos + deg;
         BARRIER;
       }
-      if (lid == 0) { l_D = (int)l_qtotal; if (l_qtotal > P.dmax) l_status = STATUS_DELIVERY_OVERFLOW; }
+      if (lid == 0) { l_D = (int)l_qtotal; if (l_qtotal > P.dmax) l_status = STATUS_DELIVERY_OVERFLOW; if (l_D > l_maxD) l_maxD = l_D; }
       BARRIER;
       if (l_status != STATUS_OK) break;
       const int D = l_D;
@@ -555,5 +618,5 @@ void advance_bin(__global const Params* restrict Pp,
   }
   BARRIER;
   PROF(11);
-  if (lid == 0) { *nactive_g = l_nactive; *clock_g = c; *status = l_status; *ccount = l_ccount; }
+  if (lid == 0) { *nactive_g = l_nactive; *clock_g = c; status[0] = l_status; status[1] = l_maxD; *ccount = l_ccount; }
 }
