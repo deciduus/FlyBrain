@@ -9,6 +9,7 @@ findings tooling reads both. Run in .runtime/brain/venv.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 import gc
@@ -34,6 +35,10 @@ from scripts.probe_olfactory_route import background_currents, load_annotations
 from scripts.run_conditioning_probe_v2 import trial_layout
 
 _CTX = None
+
+
+def _worker_init():
+    faulthandler.enable(file=sys.stderr, all_threads=True)
 
 
 def context(plan_path: Path, output: Path) -> dict:
@@ -234,7 +239,7 @@ def run(plan_path: Path, output: Path, workers: int) -> dict:
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
               "cue_types": {"A": plan["cue_a"], "B": plan["cue_b"]}, "rule": rule_name, "test_peak_rates_hz": phases,
               "conditions": {}, "provenance": provenance, "workers": workers}
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=workers, initializer=_worker_init) as pool:
         # Stage 1: baseline tests and every training arm are independent of each other.
         base_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "baseline", cue, ph, None) for cue in cues for ph in phases}
         train_futs = {name: pool.submit(train_job, plan_path, output, name) for name in names}
