@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import faulthandler
 from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
 from datetime import UTC, datetime
 import gc
 import json
@@ -35,10 +36,19 @@ from scripts.probe_olfactory_route import background_currents, load_annotations
 from scripts.run_conditioning_probe_v2 import trial_layout
 
 _CTX = None
+_USE_GPU = False
 
 
-def _worker_init():
+def _worker_init(counter=None, gpu_workers=0):
+    """The first gpu_workers workers to start take the OpenCL kernel (bit-exact with the CPU kernel,
+    tests/test_damped_gpu_parity.py); the rest use the CPU kernel."""
+    global _USE_GPU
     faulthandler.enable(file=sys.stderr, all_threads=True)
+    if counter is not None and gpu_workers > 0:
+        with counter.get_lock():
+            rank = counter.value
+            counter.value += 1
+        _USE_GPU = rank < gpu_workers
 
 
 def context(plan_path: Path, output: Path) -> dict:
@@ -93,7 +103,13 @@ def context(plan_path: Path, output: Path) -> dict:
 
 def fresh_brain(c):
     model = c["NativeBrain"](c["graph"])
-    damping, record = configure_brain(c["config"], model, c["graph"])
+    if _USE_GPU:
+        from flybrain.damped_gpu import DampingGPU
+        damping, record = configure_brain(c["config"], model, c["graph"], damping_class=DampingGPU)
+        record["kernel"] = "opencl"
+    else:
+        damping, record = configure_brain(c["config"], model, c["graph"])
+        record["kernel"] = "cpu"
     return model, damping, record
 
 
@@ -199,7 +215,7 @@ def responses_line(tests: dict) -> dict:
     return {k: (round(v["mbon_response_spikes"], 1), round(v["mbon_response_sd"], 1)) for k, v in tests.items()}
 
 
-def run(plan_path: Path, output: Path, workers: int) -> dict:
+def run(plan_path: Path, output: Path, workers: int, gpu_workers: int = 0) -> dict:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     if plan["schema"] != "flybrain.odor_conditioning_probe.v1" or plan["side"] != "L":
         raise ValueError("Unsupported plan")
@@ -238,8 +254,9 @@ def run(plan_path: Path, output: Path, workers: int) -> dict:
     started = time.perf_counter()
     result = {"schema": "flybrain.odor_conditioning_result.v1", "status": "running", "boundary": plan["boundary"],
               "cue_types": {"A": plan["cue_a"], "B": plan["cue_b"]}, "rule": rule_name, "test_peak_rates_hz": phases,
-              "conditions": {}, "provenance": provenance, "workers": workers}
-    with ProcessPoolExecutor(max_workers=workers, initializer=_worker_init) as pool:
+              "conditions": {}, "provenance": provenance, "workers": workers, "gpu_workers": gpu_workers}
+    counter = multiprocessing.Value("i", 0)
+    with ProcessPoolExecutor(max_workers=workers, initializer=_worker_init, initargs=(counter, gpu_workers)) as pool:
         # Stage 1: baseline tests and every training arm are independent of each other.
         base_futs = {(cue, ph): pool.submit(test_job, plan_path, output, "baseline", cue, ph, None) for cue in cues for ph in phases}
         train_futs = {name: pool.submit(train_job, plan_path, output, name) for name in names}
@@ -280,12 +297,13 @@ def run(plan_path: Path, output: Path, workers: int) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=int(os.environ.get("FLYBRAIN_WORKERS", "6")))
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("FLYBRAIN_WORKERS", "5")))
+    parser.add_argument("--gpu-workers", type=int, default=int(os.environ.get("FLYBRAIN_GPU_WORKERS", "1")))
     args = parser.parse_args()
     output = ROOT / "outputs/conditioning-probe-v2" / (datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8])
-    print(json.dumps({"output": str(output), "workers": args.workers}), flush=True)
+    print(json.dumps({"output": str(output), "workers": args.workers, "gpu_workers": args.gpu_workers}), flush=True)
     try:
-        result = run(args.plan.resolve(), output, args.workers)
+        result = run(args.plan.resolve(), output, args.workers, args.gpu_workers)
     except Exception as error:
         if output.is_dir():
             write_json(output / "failure.json", {"error": repr(error)})
