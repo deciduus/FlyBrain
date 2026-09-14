@@ -1,0 +1,17 @@
+{
+  "schema": "flybrain.long_rest.v1",
+  "brain_configuration": "benchmarks/olfactory-route-rest-graded.json",
+  "question": "Does the calibrated graded-APL lobe hold its resting state over 12 s of spontaneous ORN drive, or does it move between states? In conditioning v8 the teacher cell PPL101 sat at 44 Hz or 150 Hz during the 7 s lead, never at the 27 Hz measured over 0.5 s in the screen, and MBON11 switched between 0 and 15 Hz with it.",
+  "source_basis": "Targets: PPL1-gamma1pedc rest 20.1 +/- 1.0 spikes/s in vivo (Huang 2024, doi:10.1038/s41586-024-07819-w); MBON-gamma1pedc rest 5 to 10 Hz (Hige 2015, graphical); PN 3 to 5 Hz; KC near 0 (docs/research/2026-09-13-whole-brain-targets.md).",
+  "step_ms": 5,
+  "window_ms": 500,
+  "duration_ms": 12000,
+  "classes": ["ALPN", "Kenyon_Cell", "ALLN", "MBON", "olfactory"],
+  "types": ["PPL101", "MBON11", "APL"],
+  "readout_cells": [["PPL101", "L"], ["PPL101", "R"], ["MBON11", "L"], ["MBON11", "R"]],
+  "predictions_before_run": [
+    "the first 500 ms window matches the screen (PN 1.6, KC 0.2, LN 3.0, MBON 2.4, PPL101 27 Hz, all 0.5 Hz)",
+    "if the state is not stable, PPL101 and MBON11 move to a second state within the first few seconds and stay there; which cells move first is the measurement"
+  ],
+  "boundary": "Resting drive only; no odor; no teacher current; no plasticity. Rates are class means per 500 ms window."
+}
