@@ -53,3 +53,4 @@ For a finding, record:
 5. The next action: retain, revise, investigate, or stop a hypothesis.
 
 A technical failure means the measurement is unavailable or invalid. It is not a failed biological hypothesis. A technically valid null or mixed result belongs in the record alongside a positive result.
+| [Conditioning on the graded lobe](2026-09-14-conditioning-graded.md) | v6: cue A (ORN_DM5) has no MBON11_L baseline on this lobe; cue B drifts down in every learning arm including no-teacher | Cue rule was set on an older brain; endogenous PPL101 (27 Hz rest) drives untargeted depression; selective learning not shown | v7 with cues re-declared on the current lobe (DL1, VA6); then PPL101 resting rate |
