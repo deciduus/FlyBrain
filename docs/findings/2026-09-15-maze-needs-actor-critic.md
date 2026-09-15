@@ -23,3 +23,22 @@ uses the dense per-step energy reward and a value function. The maze is the task
 earns it. Build a numpy PPO (2x64 MLP actor-critic, Gaussian head, GAE, clipped
 surrogate; zero new deps) reusing the maze_feed rollout refactored into a per-step
 transition generator; keep ES as the baseline for a head-to-head on the same maze.
+
+## Update: PPO built and works, but the maze is a hard-exploration problem
+Built a numpy PPO actor-critic (scripts/ppo_feed.py): per-step energy reward + GAE +
+clipped surrogate. It runs and LEARNS (reward -3.7 -> -2.2 over 40 iters, exploration
+narrows) -- better-behaved than ES. But it did NOT solve the maze. Trace of the trained
+greedy policy: the fly walks to ~1 mm short of the wall and STOPS there for the rest of
+the episode (never detours, never passes x>3.1, net energy -2.4, ate 0).
+
+Diagnosis: a lazy local optimum. Reaching the food requires a multi-step lateral
+detour that temporarily costs movement energy and never gets stumbled upon by Gaussian
+exploration; stopping short minimizes cost locally, so the policy settles there. This
+is sparse-reward hard exploration, NOT a learner bug -- the actor-critic was necessary
+but not sufficient.
+
+Next (do not brute-force more blind runs): add a CURRICULUM and/or exploration help --
+e.g. start with the food reachable (no/short wall) and grow the barrier as it succeeds;
+or a waypoint/άlong-path shaping that rewards getting to the far side of the wall; or an
+exploration bonus (higher entropy / count-based). Keep PPO; the exploration scheme is
+the missing piece for maze-scale navigation.
