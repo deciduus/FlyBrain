@@ -43,3 +43,20 @@ stability. Retrained (rostrum-lift, energy budget): trained +3.50 net energy, at
 untrained 0. Verified trajectory: body up-axis 0.99-1.0 throughout, base z ~1.04 (full
 height), rostrum-lift ~-0.52 rad doing the reach, 43 eating windows, E 10->12.5. Clip:
 20260914T223334Z-feed-trained.mp4, proof rostrum_feed_proof.png.
+
+## Update: feeding-arrest + soft stop (fixes glide + buzz, verified whole-run)
+User caught the trained fly gliding past the food and the legs buzzing at low drive.
+Root cause (motor scout): the CPG phase clock never stops, so at low drive legs keep
+cycling (buzz) and never anchor (coast). Grounded in Sapkal/Bidaye 2024 walk-OFF/brake
+(doi:10.1038/s41586-024-07854-7).
+- Feeding-arrest reflex (sucrose arrests locomotion): food contact fades walk drive to
+  0 -> fly stops and holds. Trained eats a full crop (6.2), net energy +5.6.
+- Stop mode: first tried a rigid frozen-pose + all-grip (knee 0.09 rad) -- too rigid
+  per user. Also tried an amplitude-gated CPG phase in controller.py -- FAILED (removed
+  the gait's active stance-keeping, increased sag), reverted. Settled on SOFT grip-only:
+  below a walk-drive deadband, grip all legs; legs keep natural motion.
+- Verified whole-run (soft grip): drift-while-feeding 0.08 mm, upright 0.99, 108 eating
+  windows, knee motion 0.52 rad (natural, not locked). One transient speed blip in the
+  first-contact window before arrest engages. Clip 20260914T235549Z-feed-trained.mp4.
+Honest limit: a true no-grip stance settle needs a real leg-DOF stance controller
+(roadmap motor item), not built here.
