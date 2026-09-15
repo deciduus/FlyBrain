@@ -32,3 +32,14 @@ Clip: outputs/walk-learning/clips/20260914T210915Z-feed-trained.mp4.
   pending grounding to respirometry / CAFE intake.
 - Next critic round reviews this result; then close the next actionables (brain-in-
   the-loop senses + GRN reward; per-step learner; continuing hunger-cycle life).
+
+## Update: real proboscis reach (rostrum-lift) replaces the fake crouch
+The knee-crouch that faked the vertical reach clipped the hind leg into the body and
+coupled reach to posture (shrinking it to stop clipping killed feeding). Fixed with
+anatomy: a rostrum-lift joint (Schwarz 2017 step 1) + haustellum fold drop the distal
+proboscis to ~0.41 mm while the body stays upright at full height -- no crouch, no
+clipping. Corrected the joint's downward direction and damped/softened the motors for
+stability. Retrained (rostrum-lift, energy budget): trained +3.50 net energy, ate 3.68;
+untrained 0. Verified trajectory: body up-axis 0.99-1.0 throughout, base z ~1.04 (full
+height), rostrum-lift ~-0.52 rad doing the reach, 43 eating windows, E 10->12.5. Clip:
+20260914T223334Z-feed-trained.mp4, proof rostrum_feed_proof.png.
