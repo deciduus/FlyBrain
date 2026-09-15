@@ -59,3 +59,20 @@ clip-mask. Keep the curriculum; it will help once the learner is solid.
 
 Honest state: maze + feelers + curriculum + a runnable numpy actor-critic are all built
 and committed; the gate is making the learner reliable, a focused debugging job.
+
+## Update: the numpy PPO does not learn even the trivial case (learner is buggy)
+Isolating diagnostic: PPO on NO-wall, food straight ahead, reward scaled x12. Result
+over 18 iters: fed 0-2 of 6, net energy ~-1 to -2.5, no upward trend, logstd static.
+This is a task ES solves trivially (learn_to_feed: full crop, +5.6). So reward scale is
+not the fix and the task is not the problem -- the hand-written PPO does not learn.
+
+Conclusion: the from-scratch numpy actor-critic has an implementation/tuning defect
+(candidate causes: policy-gradient/advantage sign or clip-mask logic, value targets not
+being fit, learning rate/normalization, or the manual backprop). This is a focused
+debugging task -- NOT more training runs, curricula, or exploration bonuses. Options:
+(a) carefully audit and unit-test the PPO gradients against finite differences; (b) or
+avoid the risk of a hand-rolled RL algo entirely and add a vetted CPU torch/SB3 in a
+dedicated env for the learner while keeping the sim in the flygym venv (IPC per episode,
+not per step). Until the learner is verified on the no-wall feeding task (must reach a
+full crop like ES), the maze stays blocked. Everything else (maze, feelers, curriculum,
+sim reuse) is built and correct and will work once the learner is sound.
