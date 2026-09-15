@@ -40,7 +40,7 @@ ENTCOEF = 0.005
 LR = 3e-3
 EPOCHS = 6
 MINIBATCH = 256
-ITERS = 40
+ITERS = 70
 ROLLOUTS_PER_ITER = 6      # episodes collected per update
 PROGRESS_SHAPE = 0.15      # small dense shaping on closing distance
 
@@ -77,9 +77,17 @@ def _controls(a):           # squash raw gaussian sample to control ranges
     return turn, amp, prob
 
 
-def collect(p, food, mujoco, rng, record=False):
+def _food_curric(rng, wall_half_y):
+    # food behind the wall within its shadow, so a straight line is always blocked;
+    # at a short wall the detour is small, growing as the wall grows (curriculum)
+    fx = rng.uniform(MZ.WALL_X + 0.9, MZ.WALL_X + 2.0)
+    fy = rng.uniform(-0.6 * wall_half_y, 0.6 * wall_half_y)
+    return (fx, fy)
+
+
+def collect(p, food, mujoco, rng, record=False, wall_half_y=MZ.WALL_HALF_Y):
     """One episode; returns per-step (feat, action, logprob, reward, value) + frames."""
-    sim, m, d, reader, ctrl, ar, ae, fgid, rgid, head = MZ._build(mujoco, food)
+    sim, m, d, reader, ctrl, ar, ae, fgid, rgid, head = MZ._build(mujoco, food, wall_half_y=wall_half_y)
     body_steps = int(round(MZ.CONTROL_MS / 1000 / sim.timestep))
     windows = int(MZ.EPISODE_S * 1000 / MZ.CONTROL_MS)
     fx0, fy0 = food
@@ -205,23 +213,31 @@ def main() -> int:
     p = _init(rng)
     st = {"m": {k: np.zeros_like(p[k]) for k in p}, "v": {k: np.zeros_like(p[k]) for k in p}}
     t0 = [0]
+    WALL_MIN, WALL_MAX = 0.3, MZ.WALL_HALF_Y      # curriculum: short wall -> full wall
+    level = 0.0
     for it in range(ITERS):
-        F = []; A = []; LP = []; ADV = []; RET = []; ate_tot = 0.0; er = 0.0
+        wall_half_y = WALL_MIN + level * (WALL_MAX - WALL_MIN)
+        F = []; A = []; LP = []; ADV = []; RET = []; ate_tot = 0.0; er = 0.0; fed = 0
         for _ in range(ROLLOUTS_PER_ITER):
-            food = MZ._food_behind_wall(rng)
-            f, a, lp, rw, vl, info, _ = collect(p, food, mujoco, rng)
+            food = _food_curric(rng, wall_half_y)
+            f, a, lp, rw, vl, info, _ = collect(p, food, mujoco, rng, wall_half_y=wall_half_y)
             adv, ret = _gae(rw, vl)
             F.append(f); A.append(a); LP.append(lp); ADV.append(adv); RET.append(ret)
-            er += rw.sum(); ate_tot += (info["E"] - MZ.E0)
+            er += rw.sum(); net = info["E"] - MZ.E0; ate_tot += net
+            if net > 1.0:
+                fed += 1
         F = np.concatenate(F); A = np.concatenate(A); LP = np.concatenate(LP)
         ADV = np.concatenate(ADV); RET = np.concatenate(RET)
         update(p, F, A, LP, ADV, RET, st, t0)
-        print(f"iter {it:02d}: mean episode reward {er / ROLLOUTS_PER_ITER:.2f}  mean net-energy {ate_tot / ROLLOUTS_PER_ITER:.2f}  logstd {np.round(p['logstd'],2)}")
+        success = fed / ROLLOUTS_PER_ITER
+        if success >= 0.5 and level < 1.0:        # advance difficulty when it is reliably feeding
+            level = min(1.0, level + 0.1)
+        print(f"iter {it:02d}: wall {wall_half_y:.2f} level {level:.1f} fed {fed}/{ROLLOUTS_PER_ITER} mean net-energy {ate_tot / ROLLOUTS_PER_ITER:.2f} logstd {np.round(p['logstd'],2)}")
     np.save(ROOT / "outputs/walk-learning/ppo_maze.npy", np.concatenate([p[k].ravel() for k in sorted(p)]))
     # demo clip on a fixed placement (greedy: mean action)
     food = (4.6, 0.4)
     fx0, fy0 = food
-    _, _, _, rw, _, info, frames = collect(p, food, mujoco, np.random.default_rng(123), record=True)
+    _, _, _, rw, _, info, frames = collect(p, food, mujoco, np.random.default_rng(123), record=True, wall_half_y=MZ.WALL_HALF_Y)
     out = ROOT / "outputs/walk-learning/clips"; out.mkdir(parents=True, exist_ok=True)
     import imageio.v2 as imageio
     stamp = time.strftime("%Y%m%dT%H%M%SZ")

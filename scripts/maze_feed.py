@@ -82,7 +82,7 @@ def _heading(quat):
     return (fx / n, fy / n), (-fy / n, fx / n)
 
 
-def _build(mujoco, food_xy):
+def _build(mujoco, food_xy, wall_half_y=WALL_HALF_Y):
     from flygym import Simulation
     from flygym.compose import FlatGroundWorld
     from flygym.anatomy import ContactBodiesPreset
@@ -112,7 +112,7 @@ def _build(mujoco, food_xy):
     add_material(world.mjcf_root, name="sugar_white", rgba=(0.96, 0.96, 0.98, 1.0), specular=0.55, shininess=0.85, reflectance=0.2)
     add_material(world.mjcf_root, name="wall", rgba=(0.42, 0.46, 0.55, 1.0))
     barrier = world.mjcf_root.worldbody.add_geom(type=GEOM_TYPES["box"], name="barrier", material="wall",
-                                                 pos=(WALL_X, 0.0, 1.0), size=(0.25, WALL_HALF_Y, 1.0),
+                                                 pos=(WALL_X, 0.0, 1.0), size=(0.25, wall_half_y, 1.0),
                                                  contype=1, conaffinity=1, group=4)
     world.ground_geoms.append(barrier)
     world.mjcf_root.worldbody.add_geom(type=GEOM_TYPES["box"], name="food", material="sugar_white",
