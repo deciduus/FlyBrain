@@ -40,7 +40,7 @@ os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".runtime/.cache/matplotlib"))
 
 CONTROL_MS = 20.0
 DT = CONTROL_MS / 1000.0
-EPISODE_S = 2.4
+EPISODE_S = 6.0          # long enough to live a hunger->eat->full->hungry cycle
 FOOD_HALF = 0.30
 BEARING_MAX = 0.5
 NEAR, FAR = 3.0, 5.5
@@ -48,8 +48,8 @@ BASE_AMP = 1.0
 KNEE = [5, 12, 19, 26, 33, 40]
 FRONT_KNEE = [5, 26]
 HIND_KNEE = [19, 40]
-CROUCH_MAX = 0.7
-PITCH_MAX = 0.5
+CROUCH_MAX = 0.45        # shallower lean so the hind leg no longer folds into the body (less clipping)
+PITCH_MAX = 0.4
 UPRIGHT_MIN = 0.6
 
 # --- Energy budget (declared interface parameters, to be grounded to respirometry /
@@ -59,13 +59,14 @@ BASAL_COST = 0.25         # per second, resting metabolism (drains even when sti
 MOVE_COST = 0.5           # per second, times actuator effort (locomotor + postural work)
 INTAKE_RATE = 6.0         # per second, ingestion into an empty crop while feeding upright
 CROP_CAP = 6.0            # energy the crop holds before it is full (meal termination)
+DIGEST_RATE = 0.7         # per second, crop empties (absorption) -> frees capacity so hunger can return
 SETPOINT = E0             # homeostatic target reserve
 
-POP = 10
-GENS = 12
+POP = 8
+GENS = 10
 SIGMA = 0.35
 LR = 0.25
-SEED_TASKS = 2
+SEED_TASKS = 1
 NFEAT = 7                 # forward, lateral, extended, gap, hunger, crop_fill, up_z
 NACT = 5                  # turn, amp, proboscis, crouch, pitch
 NPARAM = NACT * NFEAT + NACT   # 40
@@ -116,7 +117,7 @@ def _build(mujoco, food_xy):
     return sim, m, d, reader, ctrl, ae, fgid, rgid
 
 
-def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
+def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_init=E0):
     W = params[:NACT * NFEAT].reshape(NACT, NFEAT); b = params[NACT * NFEAT:]
     sim, m, d, reader, ctrl, ae, fgid, rgid = _build(mujoco, food_xy)
     body_steps = int(round(CONTROL_MS / 1000 / sim.timestep))
@@ -124,7 +125,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
     fx0, fy0 = food_xy
     start = float((fx0 ** 2 + fy0 ** 2) ** 0.5)
     best_h = start; frames = []
-    E = E0; crop = 0.0; ate = 0.0; contact_windows = 0
+    E = e_init; crop = 0.0; ate = 0.0; contact_windows = 0
     jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "f/proboscis_extend"); qa = m.jnt_qposadr[jid]
     renderer = cam = None
     if record:
@@ -171,13 +172,14 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
         if touched and up_z > UPRIGHT_MIN and crop < CROP_CAP:        # real, upright feeding = a process
             intake = INTAKE_RATE * (1.0 - crop / CROP_CAP) * DT
             crop += intake; ate += intake; contact_windows += 1
+        crop = max(0.0, crop - DIGEST_RATE * DT)                       # digestion empties the crop over time
         E = E - cost + intake
         if record:
             cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     if renderer is not None:
         renderer.close()
     # homeostatic return: net energy change over life, plus a small search shaping (declared learning aid)
-    reward = (E - E0) + 0.2 * (start - best_h)
+    reward = (E - e_init) + 0.2 * (start - best_h)
     return reward, {"ate": ate, "E": E, "crop": crop, "contacts": contact_windows}, frames
 
 
@@ -186,7 +188,8 @@ def evaluate(params, mujoco, rng):
     for _ in range(SEED_TASKS):
         ang = rng.uniform(-BEARING_MAX, BEARING_MAX); dist = rng.uniform(NEAR, FAR)
         food = (dist * np.cos(ang), dist * np.sin(ang))
-        r, info, _ = rollout(params, food, mujoco)
+        e_init = float(rng.uniform(0.4 * E0, E0))     # start at varied hunger so eat-when-hungry is learned
+        r, info, _ = rollout(params, food, mujoco, e_init=e_init)
         rs.append(r); ate += info["ate"]
     return float(np.mean(rs)), ate
 
