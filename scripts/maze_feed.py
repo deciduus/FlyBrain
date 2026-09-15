@@ -100,7 +100,7 @@ def _build(mujoco, food_xy, wall_half_y=WALL_HALF_Y):
     spec = fly.mjcf_root
     jr = spec.body("c_rostrum").add_joint(); jr.name = "rostrum_lift"; jr.type = mujoco.mjtJoint.mjJNT_HINGE
     jr.axis = np.array([0.0, 1.0, 0.0]); jr.range = np.array([LIFT_RANGE, 0.0])
-    motor(spec, "rostrum_motor", "rostrum_lift", LIFT_RANGE, 0.0, 3.0)
+    motor(spec, "rostrum_motor", "rostrum_lift", LIFT_RANGE, 0.0, 1.5)
     jh = spec.body("c_haustellum").add_joint(); jh.name = "proboscis_extend"; jh.type = mujoco.mjtJoint.mjJNT_HINGE
     jh.axis = np.array([0.0, 1.0, 0.0]); jh.range = np.array([0.0, 1.4])
     motor(spec, "proboscis_motor", "proboscis_extend", 0.0, 1.4, 1.5)
@@ -121,6 +121,9 @@ def _build(mujoco, food_xy, wall_half_y=WALL_HALF_Y):
     world.add_fly(fly, [0, 0, 0.8], Rotation3D("quat", [1, 0, 0, 0]),
                   bodysegs_with_ground_contact=ContactBodiesPreset.ALL, add_ground_contact_sensors=False)
     sim = Simulation(world); m, d = sim.mj_model, sim.mj_data
+    for jn in ("f/rostrum_lift", "f/proboscis_extend"):     # damp the light proboscis joints (fixes qacc blow-ups)
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, jn)
+        m.dof_damping[int(m.jnt_dofadr[j])] = 0.15
     reader = FastObservationReader(sim, fly)
     ctrl = FastHybridTurningController(timestep=sim.timestep, preprogrammed_steps=PreprogrammedSteps())
     ctrl.step(np.array([BASE_AMP, BASE_AMP]), *reader.read()); ctrl.reset(seed=0)
