@@ -36,3 +36,18 @@ Trained policy: outputs/walk-learning/reach_theta.npy.
   smell/sight/taste instead of ground-truth food position, so the loop is closed
   through the brain.
 - Single proboscis DOF (haustellum fold). Rostrum lift and labella are not modeled.
+
+## Update: sustained-contact reward fixes the walk-past
+The first policy grazed the food while walking through it, because a one-time
+contact bonus scored the same as feeding. Reward changed to pay per-window contact
+plus a bonus for finishing parked on the food. Retrained (episode 1.6 s, 10 gens):
+- mean reward rose from ~3 (gen 0) to 20.5 (gen 9), best 63.7.
+- untrained: 4.15, no contact; trained: 32.9, real sustained contact.
+- the trained fly walks up, stops, and parks its mouth on the cube (holds contact),
+  instead of brushing past. Clips: 20260914T193800Z-reach-{untrained,trained}.mp4.
+
+Rough edge: some training episodes throw MuJoCo QACC instability (NaN/Inf) around
+t~1.2-1.6 s, likely the proboscis or body pressing hard into the cube. The recorded
+trained clip is stable end-to-end, but the reward can be inflated by an unstable
+episode. Fix later: softer proboscis-food contact (solref/solimp), cap the motor
+force, or end the episode on instability. Noted, not yet done.
