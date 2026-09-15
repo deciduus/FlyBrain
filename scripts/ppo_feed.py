@@ -36,13 +36,14 @@ GAMMA = 0.99
 LAM = 0.95
 CLIP = 0.2
 VCOEF = 0.5
-ENTCOEF = 0.005
-LR = 3e-3
+ENTCOEF = 0.01
+LR = 6e-3
 EPOCHS = 6
 MINIBATCH = 256
 ITERS = 70
 ROLLOUTS_PER_ITER = 6      # episodes collected per update
 PROGRESS_SHAPE = 0.15      # small dense shaping on closing distance
+REWARD_SCALE = 12.0        # per-step energy deltas are ~0.01; scale so advantages/gradients are usable
 
 
 def _init(rng):
@@ -110,7 +111,8 @@ def collect(p, food, mujoco, rng, record=False, wall_half_y=MZ.WALL_HALF_Y):
         qw, qx, qy, qz = d.qpos[3:7]; up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
         hunger = (MZ.SETPOINT - E) / MZ.E0; crop_fill = crop / MZ.CROP_CAP
         wl, wc, wr = MZ._whiskers(mujoco, m, d, head, (fx, fy), (lx, ly))
-        feat = np.array([forward, lateral, ext, gap, hunger, crop_fill, up_z,
+        # normalize features to ~unit scale (distances are in mm ~[-6,6]; the rest already ~[0,1])
+        feat = np.array([forward / 5.0, lateral / 5.0, ext, gap / 0.6, hunger, crop_fill, up_z,
                          wl / MZ.WHISK_MAX, wc / MZ.WHISK_MAX, wr / MZ.WHISK_MAX], dtype=np.float64)
         mu, _ = _actor(p, feat[None, :]); mu = mu[0]
         std = np.exp(p["logstd"])
@@ -142,7 +144,7 @@ def collect(p, food, mujoco, rng, record=False, wall_half_y=MZ.WALL_HALF_Y):
         prev_touched = touched
         hxy = d.geom_xpos[rgid][:2]
         dist = float(((hxy[0] - fx0) ** 2 + (hxy[1] - fy0) ** 2) ** 0.5)
-        reward = (intake - cost) + PROGRESS_SHAPE * (prev_dist - dist); prev_dist = dist
+        reward = REWARD_SCALE * ((intake - cost) + PROGRESS_SHAPE * (prev_dist - dist)); prev_dist = dist
         feats.append(feat); acts.append(a); lps.append(lp); rews.append(reward); vals.append(v)
         if record:
             cam.lookat[:] = (0.5 * (px + fx0), 0.5 * (py + fy0), 0.0)
