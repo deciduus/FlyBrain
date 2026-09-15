@@ -42,3 +42,20 @@ e.g. start with the food reachable (no/short wall) and grow the barrier as it su
 or a waypoint/άlong-path shaping that rewards getting to the far side of the wall; or an
 exploration bonus (higher entropy / count-based). Keep PPO; the exploration scheme is
 the missing piece for maze-scale navigation.
+
+## Update: curriculum built, but the numpy PPO is the bottleneck
+Added an incremental curriculum (wall 0.3 -> 1.6, advancing on >=50% feeding). Result:
+the curriculum NEVER advanced -- 70 iters all at the easiest wall (0.3 mm), because the
+fly fed only 0-2 of 6 episodes even there. So exploration/curriculum is no longer the
+issue: the hand-written numpy PPO does not reliably learn even the trivial near-straight
+case (it sometimes feeds, so not fully broken).
+
+Likely causes (to debug next, not brute-force): (1) reward SCALE -- per-step energy
+deltas are ~0.005-0.03, so advantages and gradients are tiny; try scaling the reward or
+normalizing returns/advantages more aggressively. (2) verify the PPO on a NO-WALL
+feeding task first (it should match the ES result of a full crop) before trusting it on
+the maze -- isolate learner from task. (3) audit the manual backprop / advantage-sign /
+clip-mask. Keep the curriculum; it will help once the learner is solid.
+
+Honest state: maze + feelers + curriculum + a runnable numpy actor-critic are all built
+and committed; the gate is making the learner reliable, a focused debugging job.
