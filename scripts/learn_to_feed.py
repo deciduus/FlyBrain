@@ -46,6 +46,8 @@ NEAR, FAR = 3.0, 5.5
 BASE_AMP = 1.0
 UPRIGHT_MIN = 0.6
 LIFT_RANGE = -1.4         # rostrum-lift target when fully extended (negative = distal proboscis down)
+STANCE_DEADBAND = 0.12    # below this walk drive, stop-and-stance: freeze legs + grip (walk-OFF/brake reflex)
+_ALL_GRIP = np.ones(6, dtype=bool)
 
 # Energy budget (declared interface parameters, to be grounded before calibration claims)
 E0 = 10.0
@@ -130,6 +132,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_ini
     best_h = start; frames = []
     E = e_init; crop = 0.0; ate = 0.0; contact_windows = 0
     arrest = 1.0; prev_touched = False   # feeding-arrest reflex: sugar contact stops locomotion (grounded)
+    last_joint = None                    # last CPG leg targets, frozen during stop-and-stance
     jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "f/proboscis_extend"); qa = m.jnt_qposadr[jid]
     renderer = cam = None
     if record:
@@ -155,9 +158,14 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_ini
         signal = np.array([np.clip((BASE_AMP * amp - turn) * arrest, 0.0, 1.4),
                            np.clip((BASE_AMP * amp + turn) * arrest, 0.0, 1.4)])
         touched = False
+        drive_mag = 0.5 * (signal[0] + signal[1])
         for _ in range(body_steps):
-            joint, adhesion = ctrl.step(signal, *reader.read())
-            reader.apply(joint, adhesion)
+            if drive_mag < STANCE_DEADBAND and last_joint is not None:
+                reader.apply(last_joint, _ALL_GRIP)     # stop-and-stance: frozen legs, all grip (no buzz, no coast)
+            else:
+                joint, adhesion = ctrl.step(signal, *reader.read())
+                last_joint = joint.copy()
+                reader.apply(joint, adhesion)
             d.ctrl[ae] = prob * 1.4                # haustellum fold
             d.ctrl[ar] = prob * LIFT_RANGE         # rostrum lift (distal proboscis down)
             mujoco.mj_step(m, d)
