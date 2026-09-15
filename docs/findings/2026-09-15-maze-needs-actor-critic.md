@@ -76,3 +76,18 @@ dedicated env for the learner while keeping the sim in the flygym venv (IPC per 
 not per step). Until the learner is verified on the no-wall feeding task (must reach a
 full crop like ES), the maze stays blocked. Everything else (maze, feelers, curriculum,
 sim reuse) is built and correct and will work once the learner is sound.
+
+## Update: hand-rolled PPO exhausted -> use a vetted RL library
+Debugged the learner properly. Finite-difference GRADIENT CHECK PASSES (analytic ==
+numerical to ~0 error, all layers) -- so there is NO backprop bug. Then tuned: LR
+3e-3->6e-3, entropy 0.005->0.01, 40 iters x 8 rollouts (~ES's episode budget), and
+input feature normalization (distances /5, gap /0.6). Every version plateaus at ~3/8
+feeding with net energy oscillating negative -- while ES + a LINEAR policy solves the
+same straight-feeding task to a full crop (+5.6). Correct-but-weak, and tuning did not
+close it.
+
+Decision: stop hand-tuning the from-scratch actor-critic; bring in a VETTED RL library
+(PyTorch CPU + stable-baselines3), wrap the maze as a Gymnasium env, keep the sim in the
+flygym venv. This is a dependency addition (~few hundred MB) and an integration task.
+Gate unchanged: the vetted learner must reach a full crop on the NO-WALL feeding task
+(matching ES) before the maze + incremental sub-goal shaping.
