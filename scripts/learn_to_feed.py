@@ -129,6 +129,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_ini
     start = float((fx0 ** 2 + fy0 ** 2) ** 0.5)
     best_h = start; frames = []
     E = e_init; crop = 0.0; ate = 0.0; contact_windows = 0
+    arrest = 1.0; prev_touched = False   # feeding-arrest reflex: sugar contact stops locomotion (grounded)
     jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "f/proboscis_extend"); qa = m.jnt_qposadr[jid]
     renderer = cam = None
     if record:
@@ -149,7 +150,10 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_ini
         feat = np.array([forward, lateral, ext, gap, hunger, crop_fill, up_z], dtype=np.float64)
         act = np.tanh(W @ feat + b)
         turn = float(act[0]); amp = float(0.5 * (act[1] + 1.0)); prob = float(0.5 * (act[2] + 1.0))  # 0..1
-        signal = np.array([np.clip(BASE_AMP * amp - turn, 0.0, 1.4), np.clip(BASE_AMP * amp + turn, 0.0, 1.4)])
+        # feeding-arrest reflex: while in food contact, locomotor drive fades to 0 so the fly stops and holds
+        arrest = arrest * 0.6 if prev_touched else min(1.0, arrest + 0.15)
+        signal = np.array([np.clip((BASE_AMP * amp - turn) * arrest, 0.0, 1.4),
+                           np.clip((BASE_AMP * amp + turn) * arrest, 0.0, 1.4)])
         touched = False
         for _ in range(body_steps):
             joint, adhesion = ctrl.step(signal, *reader.read())
@@ -171,6 +175,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480), e_ini
             crop += intake; ate += intake; contact_windows += 1
         crop = max(0.0, crop - DIGEST_RATE * DT)
         E = E - cost + intake
+        prev_touched = touched
         if record:
             cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     if renderer is not None:
