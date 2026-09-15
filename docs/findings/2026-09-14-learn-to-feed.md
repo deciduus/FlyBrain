@@ -43,3 +43,12 @@ required.
   use. The brain does not yet drive the legs.
 - Single proboscis DOF; no ingestion/consumption yet. Next: consumption feeding an
   internal energy state, with hunger as the driver (see project-homeostatic-drive).
+
+## Update: feed without falling over
+The first trained policy lunged into the food and toppled (it optimized contact
+regardless of balance). Reward changed: a touch counts only while upright (body
+up-axis z > 0.6), ending flipped costs -12, and crouch/pitch caps were lowered
+(0.7 / 0.5). Retrained: mean reward -3.5 (gen 0) -> 10 (gen 10). Instrumented
+trained run: 8 upright contacts, body up-axis never below 0.92, ends at 0.99 (fully
+standing). It leans in, touches, and stays on all six legs. Proof: clips
+20260914T202552Z-feed-*.mp4 and feed2_contact_proof.png.
