@@ -43,7 +43,7 @@ os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".runtime/.cache/numba"))
 os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".runtime/.cache/matplotlib"))
 
 CONTROL_MS = 20.0
-EPISODE_S = 1.2
+EPISODE_S = 1.6
 FOOD_HALF = 0.22          # mm; cube top ~0.44 mm = mouth/proboscis-tip height
 BEARING_MAX = 0.6         # rad, random food bearing +/-
 NEAR, FAR = 3.0, 6.0      # mm, random food distance
@@ -52,7 +52,7 @@ BASE_AMP = 1.0
 
 # Evolution strategies (declared, unfitted)
 POP = 8                   # mirrored pairs -> 2*POP evaluations per generation
-GENS = 8
+GENS = 10
 SIGMA = 0.35              # perturbation scale
 LR = 0.25                 # step size
 SEED_TASKS = 2            # food placements averaged per candidate (reduce placement luck)
@@ -114,7 +114,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
     windows = int(EPISODE_S * 1000 / CONTROL_MS)
     fx0, fy0 = food_xy
     start = float((fx0 ** 2 + fy0 ** 2) ** 0.5)
-    best_h = start; contacted = False; frames = []
+    best_h = start; end_h = start; contacted = False; contact_windows = 0; frames = []
     renderer = cam = None
     if record:
         renderer = mujoco.Renderer(m, height=renderer_hw[0], width=renderer_hw[1])
@@ -139,18 +139,24 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
         # horizontal mouth-to-food distance (tip projected to ground vs food center)
         h = float(((tip[0] - fx0) ** 2 + (tip[1] - fy0) ** 2) ** 0.5)
         best_h = min(best_h, h)
-        # real contact: tip inside the food cube (any physical proboscis-food contact pair, or tip within cube)
+        # real contact this window: physical proboscis-food contact pair, or tip inside the cube
+        touch = False
         for k in range(d.ncon):
             c = d.contact[k]
             if int(c.geom1) == fgid or int(c.geom2) == fgid:
-                contacted = True
+                touch = True
         if abs(tip[0] - fx0) < FOOD_HALF + CONTACT_MM and abs(tip[1] - fy0) < FOOD_HALF + CONTACT_MM and tip[2] < 2 * FOOD_HALF + CONTACT_MM:
-            contacted = True
+            touch = True
+        if touch:
+            contacted = True; contact_windows += 1
+        end_h = h
         if record:
             cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     if renderer is not None:
         renderer.close()
-    reward = (start - best_h) + (5.0 if contacted else 0.0)
+    # reward: getting close, plus PER-WINDOW contact (so arriving and DWELLING on the food beats brushing
+    # past it once), plus a bonus for finishing parked on the food (discourages walking through and leaving)
+    reward = (start - best_h) + 1.0 * contact_windows + (3.0 if end_h < FOOD_HALF + CONTACT_MM else 0.0)
     return reward, contacted, frames
 
 
