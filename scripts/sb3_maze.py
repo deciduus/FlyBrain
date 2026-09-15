@@ -151,20 +151,42 @@ def _eval(model, wall_half_y, food_mode, n=8):
 def main() -> int:
     from stable_baselines3 import PPO
     mode = sys.argv[1] if len(sys.argv) > 1 else "gate"
-    wall = 0.05 if mode == "gate" else MZ.WALL_HALF_Y
-    food_mode = "ahead" if mode == "gate" else "behind"
-    env = FeedingMazeEnv(wall_half_y=wall, food_mode=food_mode)
-    model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
-                ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
-                policy_kwargs=dict(net_arch=[64, 64]), seed=0)
-    total = 200_000 if mode == "gate" else 400_000
-    chunk = 25_000
-    for done_steps in range(0, total, chunk):
-        model.learn(chunk, reset_num_timesteps=(done_steps == 0), progress_bar=False)
-        fed, net = _eval(model, wall, food_mode, n=8)
-        print(f"[{mode}] steps {done_steps + chunk:>7} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
-    model.save(str(ROOT / f"outputs/walk-learning/sb3_{mode}"))
-    # demo clip
+    if mode == "gate":
+        env = FeedingMazeEnv(wall_half_y=0.05, food_mode="ahead")
+        model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
+                    ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
+                    policy_kwargs=dict(net_arch=[64, 64]), seed=0)
+        for done_steps in range(0, 200_000, 25_000):
+            model.learn(25_000, reset_num_timesteps=(done_steps == 0), progress_bar=False)
+            fed, net = _eval(model, 0.05, "ahead", n=8)
+            print(f"[gate] steps {done_steps + 25_000:>7} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
+        model.save(str(ROOT / "outputs/walk-learning/sb3_gate"))
+        wall, food_mode = 0.05, "ahead"
+    else:
+        # incremental curriculum: grow the wall as the fly reliably feeds behind it
+        levels = [0.3, 0.5, 0.7, 0.9, 1.1, 1.3, MZ.WALL_HALF_Y]
+        model = None
+        for lvl in levels:
+            env = FeedingMazeEnv(wall_half_y=lvl, food_mode="behind")
+            if model is None:
+                model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
+                            ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
+                            policy_kwargs=dict(net_arch=[64, 64]), seed=0)
+            else:
+                model.set_env(env)
+            advanced = False
+            for chunk in range(6):                       # up to 6 x 25k per level
+                model.learn(25_000, reset_num_timesteps=False, progress_bar=False)
+                fed, net = _eval(model, lvl, "behind", n=8)
+                print(f"[maze] wall {lvl:.1f} chunk {chunk} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
+                if fed >= 6:                             # mastered this wall -> grow it
+                    advanced = True; break
+            if not advanced:
+                print(f"[maze] stalled at wall {lvl:.1f} (fed {fed}/8) -- not advancing", flush=True)
+                break
+        model.save(str(ROOT / "outputs/walk-learning/sb3_maze"))
+        wall, food_mode = MZ.WALL_HALF_Y, "behind"
+    # demo clip at the hardest level reached
     env = FeedingMazeEnv(wall_half_y=wall, food_mode=food_mode, record=True)
     obs, _ = env.reset(seed=7); done = False
     while not done:
