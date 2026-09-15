@@ -40,7 +40,7 @@ os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".runtime/.cache/matplotlib"))
 
 CONTROL_MS = 20.0
 DT = CONTROL_MS / 1000.0
-EPISODE_S = 6.0          # long enough to live a hunger->eat->full->hungry cycle
+EPISODE_S = 2.6          # back to the reliable single-feed horizon (living cycle needs a stronger learner)
 FOOD_HALF = 0.30
 BEARING_MAX = 0.5
 NEAR, FAR = 3.0, 5.5
@@ -62,11 +62,11 @@ CROP_CAP = 6.0            # energy the crop holds before it is full (meal termin
 DIGEST_RATE = 0.7         # per second, crop empties (absorption) -> frees capacity so hunger can return
 SETPOINT = E0             # homeostatic target reserve
 
-POP = 8
-GENS = 10
+POP = 10
+GENS = 12
 SIGMA = 0.35
 LR = 0.25
-SEED_TASKS = 1
+SEED_TASKS = 2
 NFEAT = 7                 # forward, lateral, extended, gap, hunger, crop_fill, up_z
 NACT = 5                  # turn, amp, proboscis, crouch, pitch
 NPARAM = NACT * NFEAT + NACT   # 40
@@ -188,7 +188,7 @@ def evaluate(params, mujoco, rng):
     for _ in range(SEED_TASKS):
         ang = rng.uniform(-BEARING_MAX, BEARING_MAX); dist = rng.uniform(NEAR, FAR)
         food = (dist * np.cos(ang), dist * np.sin(ang))
-        e_init = float(rng.uniform(0.4 * E0, E0))     # start at varied hunger so eat-when-hungry is learned
+        e_init = E0
         r, info, _ = rollout(params, food, mujoco, e_init=e_init)
         rs.append(r); ate += info["ate"]
     return float(np.mean(rs)), ate
