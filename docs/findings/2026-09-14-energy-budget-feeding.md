@@ -1,0 +1,34 @@
+# Energy-budget feeding: efficient committed feeding emerges (2026-09-14)
+
+learn_to_feed v2 replaced the contact-bonus reward with an internal energy budget
+(critic pass, docs/research/2026-09-14-critic-synthesis.md). Behavior improved
+qualitatively: the fly now commits.
+
+## What changed
+Internal reserve E drains each step by basal metabolism + movement cost (actuator
+effort), and rises only while really, upright-ly feeding, by a graded ingestion
+rate that saturates as a crop fills. Reward = net energy over the episode (per-step
+homeostatic), no contact bonuses. Hunger, crop fill, and uprightness are features.
+
+## Result (ES, 12 gens)
+- mean net-energy -2.31 -> -0.38; best -1.26 -> ~4.67.
+- untrained: net-energy -0.34, ate 0.58 (slowly starves).
+- trained: net-energy +4.36, ate 4.68 (thrives).
+
+## Verified trajectory (whole episode, not a snapshot)
+- 0.0-0.7 s: walks straight to food, distance 4.3->0.7 mm, upright (up_z ~1.0),
+  slowing on arrival.
+- 0.7 s on: stops at the food, speed ~0, stays put (NO circling).
+- 1.0 s on: eats continuously; crop 0->4.6, E climbs 9.5->13.4; upright 0.99 throughout.
+Clip: outputs/walk-learning/clips/20260914T210915Z-feed-trained.mp4.
+
+## Honest scope
+- The 2.4 s episode ends before the crop fills to capacity (4.6/6), so full
+  satiation-driven stopping is not yet shown (intake does taper as the crop fills);
+  a longer/continuing episode would show meal termination.
+- Still outside the loop: the connectome brain (features are ground-truth food
+  geometry); gait is the innate CPG; the vertical reach uses a capped learned body
+  lean (rostrum-lift joint deferred). Energy units are declared interface params
+  pending grounding to respirometry / CAFE intake.
+- Next critic round reviews this result; then close the next actionables (brain-in-
+  the-loop senses + GRN reward; per-step learner; continuing hunger-cycle life).
