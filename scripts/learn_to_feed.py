@@ -49,8 +49,9 @@ BASE_AMP = 1.0
 KNEE = [5, 12, 19, 26, 33, 40]     # femur-tibia pitch actuators, all six legs
 FRONT_KNEE = [5, 26]               # front legs (lf, rf)
 HIND_KNEE = [19, 40]               # hind legs (lh, rh)
-CROUCH_MAX = 1.0                   # rad offset added to knees to lower the body
-PITCH_MAX = 0.7                    # rad front/hind knee split to tilt nose down
+CROUCH_MAX = 0.7                   # rad offset added to knees to lower the body (capped so it can't fling itself)
+PITCH_MAX = 0.5                    # rad front/hind knee split to tilt nose down
+UPRIGHT_MIN = 0.6                  # body up-axis z below this = tipping; contact only counts while upright
 
 POP = 10
 GENS = 12
@@ -151,14 +152,20 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
         rostrum_xy = d.geom_xpos[rgid][:2]
         h = float(((rostrum_xy[0] - fx0) ** 2 + (rostrum_xy[1] - fy0) ** 2) ** 0.5)
         best_h = min(best_h, h)
-        if touched:
+        # body uprightness: z-component of the body's own up-axis (1 = upright, <0 = flipped)
+        qw, qx, qy, qz = d.qpos[3:7]
+        up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
+        upright = up_z > UPRIGHT_MIN
+        if touched and upright:            # only a touch made while standing counts as feeding
             contact_windows += 1
-        end_touch = touched
+        end_touch = touched and upright
         if record:
             cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     if renderer is not None:
         renderer.close()
-    reward = (start - best_h) + 2.0 * contact_windows + (5.0 if end_touch else 0.0)
+    qw, qx, qy, qz = d.qpos[3:7]
+    fell = (1.0 - 2.0 * (qx * qx + qy * qy)) < 0.3      # ended tipped over
+    reward = (start - best_h) + 2.0 * contact_windows + (5.0 if end_touch else 0.0) - (12.0 if fell else 0.0)
     return reward, contact_windows, frames
 
 
