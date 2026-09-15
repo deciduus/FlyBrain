@@ -1,0 +1,182 @@
+"""Vetted-learner (stable-baselines3 PPO) on the feeding / maze task.
+
+The hand-rolled numpy PPO had provably-correct gradients but plateaued (~3/8 feeding)
+and tuning did not close it (docs/findings/2026-09-15-maze-needs-actor-critic.md). This
+wraps the SAME simulation (maze_feed: gait + rostrum-lift reach + feeding-arrest/soft-
+grip stop + energy budget + wall feelers) as a Gymnasium env and trains SB3 PPO -- a
+battle-tested implementation -- so the learner is trustworthy.
+
+Gate first: `python scripts/sb3_maze.py gate` trains on the NO-WALL feeding case; the
+vetted learner must reach a full crop (matching the evolution-strategies result) before
+the maze. `python scripts/sb3_maze.py maze` runs the curriculum (short wall -> full).
+
+Runs in the flygym venv (now has torch + stable-baselines3):
+    .runtime/flygym/Scripts/python.exe scripts/sb3_maze.py gate
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("FLYGYM_ASSET_CACHE_DIR", str(ROOT / ".runtime/.cache/flygym_assets"))
+os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".runtime/.cache/numba"))
+os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".runtime/.cache/matplotlib"))
+
+import gymnasium as gym
+from gymnasium import spaces
+
+import scripts.maze_feed as MZ
+
+REWARD_SCALE = 12.0
+PROGRESS_SHAPE = 0.15
+
+
+class FeedingMazeEnv(gym.Env):
+    """One control window per step. Wraps the maze_feed simulation + energy budget."""
+
+    metadata = {"render_modes": []}
+
+    def __init__(self, wall_half_y=0.05, food_mode="ahead", record=False):
+        super().__init__()
+        import mujoco
+        self.mj = mujoco
+        self.wall_half_y = wall_half_y
+        self.food_mode = food_mode          # "ahead" (gate) or "behind" (maze)
+        self.record = record
+        self.observation_space = spaces.Box(-np.inf, np.inf, shape=(MZ.NFEAT,), dtype=np.float32)
+        self.action_space = spaces.Box(-1.0, 1.0, shape=(MZ.NACT,), dtype=np.float32)
+        self._windows = int(MZ.EPISODE_S * 1000 / MZ.CONTROL_MS)
+        self.frames = []
+
+    def _food(self):
+        if self.food_mode == "behind":
+            fx = self._rng.uniform(MZ.WALL_X + 0.9, MZ.WALL_X + 2.0)
+            fy = self._rng.uniform(-0.6 * self.wall_half_y, 0.6 * self.wall_half_y)
+        else:
+            fx = self._rng.uniform(3.5, 4.5); fy = self._rng.uniform(-0.3, 0.3)
+        return (fx, fy)
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        self._rng = np.random.default_rng(seed if seed is not None else np.random.randint(1 << 30))
+        self.food = self._food()
+        (self.sim, self.m, self.d, self.reader, self.ctrl, self.ar, self.ae,
+         self.fgid, self.rgid, self.head) = MZ._build(self.mj, self.food, wall_half_y=self.wall_half_y)
+        self.body_steps = int(round(MZ.CONTROL_MS / 1000 / self.sim.timestep))
+        self._jqa = self.m.jnt_qposadr[self.mj.mj_name2id(self.m, self.mj.mjtObj.mjOBJ_JOINT, "f/proboscis_extend")]
+        self.E = MZ.E0; self.crop = 0.0; self.arrest = 1.0; self.prev_touched = False; self.t = 0
+        self.prev_dist = float((self.food[0] ** 2 + self.food[1] ** 2) ** 0.5); self.ate = 0.0
+        self.frames = []
+        return self._obs(), {}
+
+    def _obs(self):
+        d = self.d; (fx, fy), (lx, ly) = MZ._heading(d.qpos[3:7])
+        px, py = float(d.qpos[0]), float(d.qpos[1])
+        rx, ry = self.food[0] - px, self.food[1] - py
+        forward = rx * fx + ry * fy; lateral = rx * lx + ry * ly
+        rz = float(d.geom_xpos[self.rgid][2]); gap = rz - 2 * MZ.FOOD_HALF
+        ext = float(d.qpos[self._jqa]) / 1.4
+        qw, qx, qy, qz = d.qpos[3:7]; up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
+        hunger = (MZ.SETPOINT - self.E) / MZ.E0; crop_fill = self.crop / MZ.CROP_CAP
+        wl, wc, wr = MZ._whiskers(self.mj, self.m, d, self.head, (fx, fy), (lx, ly))
+        self._heading_cache = (fx, fy, lx, ly, px, py)
+        return np.array([forward / 5.0, lateral / 5.0, ext, gap / 0.6, hunger, crop_fill, up_z,
+                         wl / MZ.WHISK_MAX, wc / MZ.WHISK_MAX, wr / MZ.WHISK_MAX], dtype=np.float32)
+
+    def step(self, action):
+        mj = self.mj; d = self.d
+        turn = float(action[0]); amp = float(0.5 * (action[1] + 1.0)); prob = float(0.5 * (action[2] + 1.0))
+        self.arrest = self.arrest * 0.6 if self.prev_touched else min(1.0, self.arrest + 0.15)
+        signal = np.array([np.clip((MZ.BASE_AMP * amp - turn) * self.arrest, 0.0, 1.4),
+                           np.clip((MZ.BASE_AMP * amp + turn) * self.arrest, 0.0, 1.4)])
+        drive_mag = 0.5 * (signal[0] + signal[1]); touched = False
+        for _ in range(self.body_steps):
+            joint, adhesion = self.ctrl.step(signal, *self.reader.read())
+            if drive_mag < MZ.STANCE_DEADBAND:
+                adhesion = MZ._ALL_GRIP
+            self.reader.apply(joint, adhesion)
+            d.ctrl[self.ae] = prob * 1.4; d.ctrl[self.ar] = prob * MZ.LIFT_RANGE
+            mj.mj_step(self.m, d)
+            for kk in range(d.ncon):
+                c = d.contact[kk]
+                if int(c.geom1) == self.fgid or int(c.geom2) == self.fgid:
+                    touched = True
+        effort = amp + abs(turn) + 0.3 * prob
+        cost = (MZ.BASAL_COST + MZ.MOVE_COST * effort) * MZ.DT
+        qw, qx, qy, qz = d.qpos[3:7]; up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
+        intake = 0.0
+        if touched and up_z > MZ.UPRIGHT_MIN and self.crop < MZ.CROP_CAP:
+            intake = MZ.INTAKE_RATE * (1.0 - self.crop / MZ.CROP_CAP) * MZ.DT; self.crop += intake; self.ate += intake
+        self.crop = max(0.0, self.crop - MZ.DIGEST_RATE * MZ.DT); self.E = self.E - cost + intake
+        self.prev_touched = touched
+        hxy = d.geom_xpos[self.rgid][:2]
+        dist = float(((hxy[0] - self.food[0]) ** 2 + (hxy[1] - self.food[1]) ** 2) ** 0.5)
+        reward = REWARD_SCALE * ((intake - cost) + PROGRESS_SHAPE * (self.prev_dist - dist)); self.prev_dist = dist
+        self.t += 1
+        terminated = False; truncated = self.t >= self._windows
+        obs = self._obs()
+        if self.record:
+            self._render()
+        return obs, float(reward), terminated, truncated, {"ate": self.ate, "E": self.E}
+
+    def _render(self):
+        if not hasattr(self, "_renderer"):
+            self._renderer = self.mj.Renderer(self.m, height=360, width=520)
+            self._cam = self.mj.MjvCamera(); self.mj.mjv_defaultCamera(self._cam)
+            self._cam.type = self.mj.mjtCamera.mjCAMERA_FREE
+            self._cam.distance = 12.0; self._cam.azimuth = 90.0; self._cam.elevation = -55.0
+        fx, fy, lx, ly, px, py = self._heading_cache
+        self._cam.lookat[:] = (0.5 * (px + self.food[0]), 0.5 * (py + self.food[1]), 0.0)
+        self._renderer.update_scene(self.d, self._cam); self.frames.append(self._renderer.render().copy())
+
+
+def _eval(model, wall_half_y, food_mode, n=8):
+    fed = 0; nets = []
+    for i in range(n):
+        env = FeedingMazeEnv(wall_half_y=wall_half_y, food_mode=food_mode)
+        obs, _ = env.reset(seed=1000 + i); done = False
+        while not done:
+            act, _ = model.predict(obs, deterministic=True)
+            obs, r, term, trunc, info = env.step(act); done = term or trunc
+        net = info["E"] - MZ.E0; nets.append(net); fed += (net > 1.0)
+    return fed, float(np.mean(nets))
+
+
+def main() -> int:
+    from stable_baselines3 import PPO
+    mode = sys.argv[1] if len(sys.argv) > 1 else "gate"
+    wall = 0.05 if mode == "gate" else MZ.WALL_HALF_Y
+    food_mode = "ahead" if mode == "gate" else "behind"
+    env = FeedingMazeEnv(wall_half_y=wall, food_mode=food_mode)
+    model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
+                ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
+                policy_kwargs=dict(net_arch=[64, 64]), seed=0)
+    total = 200_000 if mode == "gate" else 400_000
+    chunk = 25_000
+    for done_steps in range(0, total, chunk):
+        model.learn(chunk, reset_num_timesteps=(done_steps == 0), progress_bar=False)
+        fed, net = _eval(model, wall, food_mode, n=8)
+        print(f"[{mode}] steps {done_steps + chunk:>7} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
+    model.save(str(ROOT / f"outputs/walk-learning/sb3_{mode}"))
+    # demo clip
+    env = FeedingMazeEnv(wall_half_y=wall, food_mode=food_mode, record=True)
+    obs, _ = env.reset(seed=7); done = False
+    while not done:
+        act, _ = model.predict(obs, deterministic=True); obs, r, term, trunc, info = env.step(act); done = term or trunc
+    import imageio.v2 as imageio
+    out = ROOT / "outputs/walk-learning/clips"; out.mkdir(parents=True, exist_ok=True)
+    path = out / (time.strftime("%Y%m%dT%H%M%SZ") + f"-sb3-{mode}.mp4")
+    if env.frames:
+        imageio.mimsave(path, env.frames, fps=int(1000 / MZ.CONTROL_MS), quality=6, macro_block_size=8)
+    print(f"[{mode}] DEMO net-energy {info['E'] - MZ.E0:.2f} ate {info['ate']:.2f} -> {path.name}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
