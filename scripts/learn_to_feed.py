@@ -1,29 +1,27 @@
-"""Learn the whole feeding act: approach, lean/lower the body, extend, REAL contact.
+"""Learn to feed under an ENERGY BUDGET: move costs energy, eating is a process.
 
-Honest version of learn_to_reach. Two things fixed:
-1. Contact is real. The proboscis geoms' collision is enabled in the model spec
-   (before compile), and the reward counts ONLY the actual physics contact pair
-   between a proboscis geom and the food. No massless-tip proximity proxy.
-2. The fly must use its body. A standing fly's proboscis sits ~0.86 mm up and
-   cannot touch food on the floor; it has to lean nose-down and lower itself to
-   bring the proboscis down. So the policy is given crouch and pitch controls
-   (offsets on the six knee joints, front-vs-hind for pitch) -- scaffolding it can
-   use, like the proboscis hinge -- and must LEARN to approach, orient, lean,
-   lower, and extend to make genuine contact. Nothing about the sequence is
-   scripted; a random policy does none of it.
+v2, addressing the critic pass (docs/research/2026-09-14-critic-synthesis.md).
+What changed from the contact-bonus version:
+- An internal energy reserve E. Every step E drains by a basal metabolic cost plus
+  a movement cost proportional to actuator effort (so circling is no longer free --
+  conservation of energy is now a pressure). E rises only while the fly is really,
+  upright-ly feeding, by a graded ingestion rate that saturates as the crop fills.
+- Feeding is a PROCESS, not a switch: ingestion integrates over time and stops when
+  the crop is full (meal termination), so a graze yields almost nothing.
+- Reward is per-step and homeostatic: the net energy change (intake minus costs)
+  summed over the episode. No +5/-12/contact-count magic numbers; balance falls out
+  of the budget (a topple ends ingestion and wastes movement energy).
+- Hunger (energy deficit), crop fill, and body uprightness are policy FEATURES, so
+  foraging is driven by internal need, not unconditional.
 
-The food is a modest mound (top ~0.6 mm) so the required lean is achievable while
-still demanding a real lean, not a standing poke.
+Honest scope (see critic synthesis for the full ledger): the gait is still the
+innate CPG (NOT learned); the connectome brain is not yet in this loop (features are
+ground-truth food geometry -- staged next); the vertical reach still uses a capped
+learned body lean because the rostrum-lift joint's geometry needs dedicated work.
+Energy units are declared interface parameters pending grounding to respirometry /
+CAFE-intake numbers (Diegelmann 2017 JoVE doi:10.3791/55024 for intake methodology).
 
-Declared before the run:
-- Policy: linear map, features [forward, lateral, extended, food_height_gap] ->
-  actions [turn, forward_amp, proboscis, crouch, pitch]; W(5x4)+b(5) = 25 params.
-- Reward: closing horizontal mouth-to-food distance + REAL contact windows
-  (physics pair only) + a bonus for finishing in contact. Nothing else.
-- Optimizer: mirrored-sampling evolution strategies. Declared unfitted hypers.
-
-Run in the FlyGym venv:
-    .runtime/flygym/Scripts/python.exe scripts/learn_to_feed.py
+Run:  .runtime/flygym/Scripts/python.exe scripts/learn_to_feed.py [check|train]
 """
 from __future__ import annotations
 
@@ -41,23 +39,36 @@ os.environ.setdefault("NUMBA_CACHE_DIR", str(ROOT / ".runtime/.cache/numba"))
 os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".runtime/.cache/matplotlib"))
 
 CONTROL_MS = 20.0
-EPISODE_S = 1.8
-FOOD_HALF = 0.30          # mm; mound top ~0.6 mm -> reachable with a modest lean
+DT = CONTROL_MS / 1000.0
+EPISODE_S = 2.4
+FOOD_HALF = 0.30
 BEARING_MAX = 0.5
 NEAR, FAR = 3.0, 5.5
 BASE_AMP = 1.0
-KNEE = [5, 12, 19, 26, 33, 40]     # femur-tibia pitch actuators, all six legs
-FRONT_KNEE = [5, 26]               # front legs (lf, rf)
-HIND_KNEE = [19, 40]               # hind legs (lh, rh)
-CROUCH_MAX = 0.7                   # rad offset added to knees to lower the body (capped so it can't fling itself)
-PITCH_MAX = 0.5                    # rad front/hind knee split to tilt nose down
-UPRIGHT_MIN = 0.6                  # body up-axis z below this = tipping; contact only counts while upright
+KNEE = [5, 12, 19, 26, 33, 40]
+FRONT_KNEE = [5, 26]
+HIND_KNEE = [19, 40]
+CROUCH_MAX = 0.7
+PITCH_MAX = 0.5
+UPRIGHT_MIN = 0.6
+
+# --- Energy budget (declared interface parameters, to be grounded to respirometry /
+# CAFE intake before any calibrated claim). Units: arbitrary "energy" for now.
+E0 = 10.0                 # starting reserve
+BASAL_COST = 0.25         # per second, resting metabolism (drains even when still)
+MOVE_COST = 0.5           # per second, times actuator effort (locomotor + postural work)
+INTAKE_RATE = 6.0         # per second, ingestion into an empty crop while feeding upright
+CROP_CAP = 6.0            # energy the crop holds before it is full (meal termination)
+SETPOINT = E0             # homeostatic target reserve
 
 POP = 10
 GENS = 12
 SIGMA = 0.35
 LR = 0.25
 SEED_TASKS = 2
+NFEAT = 7                 # forward, lateral, extended, gap, hunger, crop_fill, up_z
+NACT = 5                  # turn, amp, proboscis, crouch, pitch
+NPARAM = NACT * NFEAT + NACT   # 40
 
 
 def _heading(quat):
@@ -84,7 +95,6 @@ def _build(mujoco, food_xy):
     a = spec.add_actuator(); a.name = "proboscis_motor"; a.target = "proboscis_extend"; a.trntype = mujoco.mjtTrn.mjTRN_JOINT
     a.gaintype = mujoco.mjtGain.mjGAIN_FIXED; a.biastype = mujoco.mjtBias.mjBIAS_AFFINE
     a.gainprm = np.array([2.0] + [0.0] * 9); a.biasprm = np.array([0.0, -2.0] + [0.0] * 8); a.ctrlrange = np.array([0.0, 1.4])
-    # enable proboscis collision IN THE SPEC so real contact is detectable
     for b in ("c_rostrum", "c_haustellum"):
         for g in spec.body(b).geoms:
             g.contype = 2; g.conaffinity = 2
@@ -107,13 +117,14 @@ def _build(mujoco, food_xy):
 
 
 def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
-    W = params[:20].reshape(5, 4); b = params[20:25]
+    W = params[:NACT * NFEAT].reshape(NACT, NFEAT); b = params[NACT * NFEAT:]
     sim, m, d, reader, ctrl, ae, fgid, rgid = _build(mujoco, food_xy)
     body_steps = int(round(CONTROL_MS / 1000 / sim.timestep))
     windows = int(EPISODE_S * 1000 / CONTROL_MS)
     fx0, fy0 = food_xy
     start = float((fx0 ** 2 + fy0 ** 2) ** 0.5)
-    best_h = start; contact_windows = 0; end_touch = False; frames = []
+    best_h = start; frames = []
+    E = E0; crop = 0.0; ate = 0.0; contact_windows = 0
     jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "f/proboscis_extend"); qa = m.jnt_qposadr[jid]
     renderer = cam = None
     if record:
@@ -126,10 +137,12 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
         rx, ry = fx0 - px, fy0 - py
         forward = rx * fx + ry * fy
         lateral = rx * lx + ry * ly
-        rz = float(d.geom_xpos[rgid][2])
-        gap = rz - 2 * FOOD_HALF            # how far the rostrum is above the food top
+        rz = float(d.geom_xpos[rgid][2]); gap = rz - 2 * FOOD_HALF
         ext = float(d.qpos[qa]) / 1.4
-        feat = np.array([forward, lateral, ext, gap], dtype=np.float64)
+        qw, qx, qy, qz = d.qpos[3:7]; up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
+        hunger = (SETPOINT - E) / E0
+        crop_fill = crop / CROP_CAP
+        feat = np.array([forward, lateral, ext, gap, hunger, crop_fill, up_z], dtype=np.float64)
         act = np.tanh(W @ feat + b)
         turn = float(act[0]); amp = float(0.5 * (act[1] + 1.0)); prob = float(0.5 * (act[2] + 1.0) * 1.4)
         crouch = float(0.5 * (act[3] + 1.0) * CROUCH_MAX); pitch = float(act[4] * PITCH_MAX)
@@ -150,57 +163,52 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 480)):
                 if int(c.geom1) == fgid or int(c.geom2) == fgid:
                     touched = True
         rostrum_xy = d.geom_xpos[rgid][:2]
-        h = float(((rostrum_xy[0] - fx0) ** 2 + (rostrum_xy[1] - fy0) ** 2) ** 0.5)
-        best_h = min(best_h, h)
-        # body uprightness: z-component of the body's own up-axis (1 = upright, <0 = flipped)
-        qw, qx, qy, qz = d.qpos[3:7]
-        up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
-        upright = up_z > UPRIGHT_MIN
-        if touched and upright:            # only a touch made while standing counts as feeding
-            contact_windows += 1
-        end_touch = touched and upright
+        best_h = min(best_h, float(((rostrum_xy[0] - fx0) ** 2 + (rostrum_xy[1] - fy0) ** 2) ** 0.5))
+        # --- ENERGY BUDGET this window ---
+        effort = amp + abs(turn) + crouch + abs(pitch) + 0.3 * prob   # actuator work proxy
+        cost = (BASAL_COST + MOVE_COST * effort) * DT
+        intake = 0.0
+        if touched and up_z > UPRIGHT_MIN and crop < CROP_CAP:        # real, upright feeding = a process
+            intake = INTAKE_RATE * (1.0 - crop / CROP_CAP) * DT
+            crop += intake; ate += intake; contact_windows += 1
+        E = E - cost + intake
         if record:
             cam.lookat[:] = d.qpos[:3]; renderer.update_scene(d, cam); frames.append(renderer.render().copy())
     if renderer is not None:
         renderer.close()
-    qw, qx, qy, qz = d.qpos[3:7]
-    fell = (1.0 - 2.0 * (qx * qx + qy * qy)) < 0.3      # ended tipped over
-    reward = (start - best_h) + 2.0 * contact_windows + (5.0 if end_touch else 0.0) - (12.0 if fell else 0.0)
-    return reward, contact_windows, frames
+    # homeostatic return: net energy change over life, plus a small search shaping (declared learning aid)
+    reward = (E - E0) + 0.2 * (start - best_h)
+    return reward, {"ate": ate, "E": E, "crop": crop, "contacts": contact_windows}, frames
 
 
 def evaluate(params, mujoco, rng):
-    rs = []; tw = 0
+    rs = []; ate = 0.0
     for _ in range(SEED_TASKS):
         ang = rng.uniform(-BEARING_MAX, BEARING_MAX); dist = rng.uniform(NEAR, FAR)
         food = (dist * np.cos(ang), dist * np.sin(ang))
-        r, w, _ = rollout(params, food, mujoco)
-        rs.append(r); tw += w
-    return float(np.mean(rs)), tw
+        r, info, _ = rollout(params, food, mujoco)
+        rs.append(r); ate += info["ate"]
+    return float(np.mean(rs)), ate
 
 
 def main() -> int:
     import mujoco
     mode = sys.argv[1] if len(sys.argv) > 1 else "train"
-    # hand policy: walk forward, always crouch+pitch down, extend -- to prove REAL contact is reachable
-    hand = np.zeros(25)
-    hand[20] = 0.0    # turn bias 0
-    hand[21] = 1.5    # amp high (act[1]=tanh(1.5)~0.9 -> amp ~0.95)
-    hand[22] = 2.0    # proboscis extend
-    hand[23] = 2.0    # crouch high
-    hand[24] = 0.8    # pitch nose-down
+    hand = np.zeros(NPARAM)
+    # hand policy: walk forward (amp), extend proboscis, crouch+pitch down -- to prove eating is reachable
+    hand[NACT * NFEAT + 1] = 1.5     # amp bias
+    hand[NACT * NFEAT + 2] = 2.0     # proboscis bias
+    hand[NACT * NFEAT + 3] = 2.0     # crouch bias
+    hand[NACT * NFEAT + 4] = 0.8     # pitch bias
     if mode == "check":
-        rng = np.random.default_rng(1)
-        rr, rw = evaluate(np.zeros(25), mujoco, np.random.default_rng(1))
-        hr, hw = evaluate(hand, mujoco, np.random.default_rng(1))
-        print(f"solvability: random reward {rr:.2f} contactwins {rw} | hand reward {hr:.2f} contactwins {hw}")
+        rr, ra = evaluate(np.zeros(NPARAM), mujoco, np.random.default_rng(1))
+        hr, ha = evaluate(hand, mujoco, np.random.default_rng(1))
+        print(f"solvability: random net-energy {rr:.2f} ate {ra:.2f} | hand net-energy {hr:.2f} ate {ha:.2f}")
         return 0
 
-    theta = np.zeros(25)
-    rng = np.random.default_rng(0)
-    curve = []
+    theta = np.zeros(NPARAM); rng = np.random.default_rng(0)
     for g in range(GENS):
-        eps = rng.standard_normal((POP, 25))
+        eps = rng.standard_normal((POP, NPARAM))
         rewards = np.zeros(2 * POP)
         for i in range(POP):
             rewards[2 * i], _ = evaluate(theta + SIGMA * eps[i], mujoco, np.random.default_rng(1000 + g))
@@ -214,12 +222,12 @@ def main() -> int:
     out = ROOT / "outputs/walk-learning/clips"; out.mkdir(parents=True, exist_ok=True)
     import imageio.v2 as imageio
     stamp = time.strftime("%Y%m%dT%H%M%SZ")
-    r0, w0, f0 = rollout(np.zeros(25), food, mujoco, record=True)
+    r0, i0, f0 = rollout(np.zeros(NPARAM), food, mujoco, record=True)
     p0 = out / (stamp + "-feed-untrained.mp4"); imageio.mimsave(p0, f0, fps=int(1000 / CONTROL_MS), quality=6, macro_block_size=8)
-    r1, w1, f1 = rollout(theta, food, mujoco, record=True)
+    r1, i1, f1 = rollout(theta, food, mujoco, record=True)
     p1 = out / (stamp + "-feed-trained.mp4"); imageio.mimsave(p1, f1, fps=int(1000 / CONTROL_MS), quality=6, macro_block_size=8)
-    print(f"UNTRAINED reward {r0:.2f} contactwins {w0} -> {p0.name}")
-    print(f"TRAINED   reward {r1:.2f} contactwins {w1} -> {p1.name}")
+    print(f"UNTRAINED net-energy {r0:.2f} ate {i0['ate']:.2f} -> {p0.name}")
+    print(f"TRAINED   net-energy {r1:.2f} ate {i1['ate']:.2f} -> {p1.name}")
     return 0
 
 
