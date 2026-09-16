@@ -194,9 +194,12 @@ class FeedingMazeEnv(gym.Env):
             self._cam = self.mj.MjvCamera(); self.mj.mjv_defaultCamera(self._cam)
             self._cam.type = self.mj.mjtCamera.mjCAMERA_FREE
             self._cam.distance = 12.0; self._cam.azimuth = 90.0; self._cam.elevation = -55.0
+            self._opt = self.mj.MjvOption()
+            for g in range(6):
+                self._opt.geomgroup[g] = 1        # draw ALL groups, incl. the wall (group 4)
         fx, fy, lx, ly, px, py = self._heading_cache
         self._cam.lookat[:] = (0.5 * (px + self.food[0]), 0.5 * (py + self.food[1]), 0.0)
-        self._renderer.update_scene(self.d, self._cam); self.frames.append(self._renderer.render().copy())
+        self._renderer.update_scene(self.d, self._cam, self._opt); self.frames.append(self._renderer.render().copy())
 
 
 try:
