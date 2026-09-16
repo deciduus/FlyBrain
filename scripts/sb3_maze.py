@@ -239,7 +239,11 @@ def main() -> int:
                 print(f"[maze] wall {lvl:.1f} chunk {chunk} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
                 _rlog(f"maze wall {lvl:.1f} chunk {chunk}: fed {fed}/8 net {net:.2f}", kind="train")
                 _snapshot(model, lvl, "behind", f"maze-w{lvl:.1f}", fed, net)
-                if fed >= 6:                             # mastered this wall -> grow it
+                if fed >= 6:                             # mastered this wall -> SAVE it, then grow
+                    ckpt = ROOT / f"outputs/walk-learning/sb3_maze_w{lvl:.1f}"
+                    model.save(str(ckpt))
+                    print(f"[maze] saved checkpoint {ckpt.name} (fed {fed}/8)", flush=True)
+                    _rlog(f"checkpoint saved: wall {lvl:.1f} mastered ({fed}/8)", kind="train")
                     advanced = True; break
             if not advanced:
                 print(f"[maze] stalled at wall {lvl:.1f} (fed {fed}/8) -- not advancing", flush=True)
