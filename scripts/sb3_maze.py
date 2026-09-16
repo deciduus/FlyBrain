@@ -133,8 +133,10 @@ class FeedingMazeEnv(gym.Env):
          self.fgid, self.rgid, self.head) = MZ._build(self.mj, self.food, wall_half_y=self.wall_half_y)
         self.body_steps = int(round(MZ.CONTROL_MS / 1000 / self.sim.timestep))
         self._jqa = self.m.jnt_qposadr[self.mj.mj_name2id(self.m, self.mj.mjtObj.mjOBJ_JOINT, "f/proboscis_extend")]
+        self.wgid = self.mj.mj_name2id(self.m, self.mj.mjtObj.mjOBJ_GEOM, "barrier")   # for the wall-bump penalty
         self.E = MZ.E0; self.crop = 0.0; self.arrest = 1.0; self.prev_touched = False; self.t = 0
         self.prev_dist = float((self.food[0] ** 2 + self.food[1] ** 2) ** 0.5); self.ate = 0.0
+        self._wall_bump = 0.0        # mechanosensory contact-with-surface sense (feel, not a penalty)
         self.frames = []
         return self._obs(), {}
 
@@ -150,7 +152,7 @@ class FeedingMazeEnv(gym.Env):
         wl, wc, wr = MZ._whiskers(self.mj, self.m, d, self.head, (fx, fy), (lx, ly))
         self._heading_cache = (fx, fy, lx, ly, px, py)
         return np.array([forward / 5.0, lateral / 5.0, ext, gap / 0.6, hunger, crop_fill, up_z,
-                         wl / MZ.WHISK_MAX, wc / MZ.WHISK_MAX, wr / MZ.WHISK_MAX], dtype=np.float32)
+                         wl / MZ.WHISK_MAX, wc / MZ.WHISK_MAX, wr / MZ.WHISK_MAX, self._wall_bump], dtype=np.float32)
 
     def step(self, action):
         mj = self.mj; d = self.d
@@ -158,7 +160,7 @@ class FeedingMazeEnv(gym.Env):
         self.arrest = self.arrest * 0.6 if self.prev_touched else min(1.0, self.arrest + 0.15)
         signal = np.array([np.clip((MZ.BASE_AMP * amp - turn) * self.arrest, 0.0, 1.4),
                            np.clip((MZ.BASE_AMP * amp + turn) * self.arrest, 0.0, 1.4)])
-        drive_mag = 0.5 * (signal[0] + signal[1]); touched = False
+        drive_mag = 0.5 * (signal[0] + signal[1]); touched = False; wall_hit = False
         for _ in range(self.body_steps):
             joint, adhesion = self.ctrl.step(signal, *self.reader.read())
             if drive_mag < MZ.STANCE_DEADBAND:
@@ -170,6 +172,8 @@ class FeedingMazeEnv(gym.Env):
                 c = d.contact[kk]
                 if int(c.geom1) == self.fgid or int(c.geom2) == self.fgid:
                     touched = True
+                if self.wgid >= 0 and (int(c.geom1) == self.wgid or int(c.geom2) == self.wgid):
+                    wall_hit = True                 # the fly bumped the barrier -> it should learn to avoid this
         effort = amp + abs(turn) + 0.3 * prob
         cost = (MZ.BASAL_COST + MZ.MOVE_COST * effort) * MZ.DT
         qw, qx, qy, qz = d.qpos[3:7]; up_z = 1.0 - 2.0 * (qx * qx + qy * qy)
@@ -178,6 +182,7 @@ class FeedingMazeEnv(gym.Env):
             intake = MZ.INTAKE_RATE * (1.0 - self.crop / MZ.CROP_CAP) * MZ.DT; self.crop += intake; self.ate += intake
         self.crop = max(0.0, self.crop - MZ.DIGEST_RATE * MZ.DT); self.E = self.E - cost + intake
         self.prev_touched = touched
+        self._wall_bump = 1.0 if wall_hit else 0.0    # the fly feels the surface; consequence is via energy, not a penalty
         hxy = d.geom_xpos[self.rgid][:2]
         dist = float(((hxy[0] - self.food[0]) ** 2 + (hxy[1] - self.food[1]) ** 2) ** 0.5)
         reward = REWARD_SCALE * ((intake - cost) + PROGRESS_SHAPE * (self.prev_dist - dist)); self.prev_dist = dist

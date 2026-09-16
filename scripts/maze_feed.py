@@ -41,8 +41,8 @@ BASE_AMP = 1.0
 UPRIGHT_MIN = 0.6
 LIFT_RANGE = -1.4
 STANCE_DEADBAND = 0.12
-WHISK_MAX = 4.0           # feeler range (mm), normalization
-WHISK_ANGLES = (0.6, 0.0, -0.6)   # left, centre, right (rad)
+WHISK_MAX = 5.5           # feeler range (mm), normalization -- longer reach to catch the wall sooner
+WHISK_ANGLES = (0.9, 0.0, -0.9)   # left, centre, right (rad) -- wider spread to sense the wall's edges
 _ALL_GRIP = np.ones(6, dtype=bool)
 _MASK = np.array([0, 0, 0, 0, 1, 0], dtype=np.uint8)   # raycast tests only group 4 (the wall)
 
@@ -59,7 +59,7 @@ GENS = 20
 SIGMA = 0.3
 LR = 0.2
 SEED_TASKS = 2
-NFEAT = 10                # forward, lateral, extended, gap, hunger, crop_fill, up_z, whiskL, whiskC, whiskR
+NFEAT = 11                # + bump: the fly FEELS wall contact (mechanosensation), learns via energy consequence
 NHID = 16                 # hidden layer: gives the nonlinearity to represent the detour rule
 NACT = 3                  # turn, amp, proboscis
 NPARAM = NFEAT * NHID + NHID + NHID * NACT + NACT   # 227
@@ -110,7 +110,7 @@ def _build(mujoco, food_xy, wall_half_y=WALL_HALF_Y):
 
     world = FlatGroundWorld()
     add_material(world.mjcf_root, name="sugar_white", rgba=(0.96, 0.96, 0.98, 1.0), specular=0.55, shininess=0.85, reflectance=0.2)
-    add_material(world.mjcf_root, name="wall", rgba=(0.42, 0.46, 0.55, 1.0))
+    add_material(world.mjcf_root, name="wall", rgba=(0.20, 0.45, 0.95, 1.0))   # vivid blue wall (readable)
     barrier = world.mjcf_root.worldbody.add_geom(type=GEOM_TYPES["box"], name="barrier", material="wall",
                                                  pos=(WALL_X, 0.0, 1.0), size=(0.25, wall_half_y, 1.0),
                                                  contype=1, conaffinity=1, group=4)
@@ -124,6 +124,10 @@ def _build(mujoco, food_xy, wall_half_y=WALL_HALF_Y):
     for jn in ("f/rostrum_lift", "f/proboscis_extend"):     # damp the light proboscis joints (fixes qacc blow-ups)
         j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, jn)
         m.dof_damping[int(m.jnt_dofadr[j])] = 0.15
+    for gi in range(m.ngeom):                                # warm sand floor for a readable scene (not all grey)
+        nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gi) or ""
+        if "floor" in nm or "ground" in nm or "plane" in nm:
+            m.geom_rgba[gi] = (0.82, 0.78, 0.68, 1.0)
     reader = FastObservationReader(sim, fly)
     ctrl = FastHybridTurningController(timestep=sim.timestep, preprogrammed_steps=PreprogrammedSteps())
     ctrl.step(np.array([BASE_AMP, BASE_AMP]), *reader.read()); ctrl.reset(seed=0)
@@ -178,7 +182,7 @@ def rollout(params, food_xy, mujoco, record=False, renderer_hw=(360, 520), e_ini
         crop_fill = crop / CROP_CAP
         wl, wc, wr = _whiskers(mujoco, m, d, head, (fx, fy), (lx, ly))
         feat = np.array([forward, lateral, ext, gap, hunger, crop_fill, up_z,
-                         wl / WHISK_MAX, wc / WHISK_MAX, wr / WHISK_MAX], dtype=np.float64)
+                         wl / WHISK_MAX, wc / WHISK_MAX, wr / WHISK_MAX, 0.0], dtype=np.float64)  # bump sense: 0 here (legacy ES path; SB3 env wires it live)
         act = _policy(params, feat)
         turn = float(act[0]); amp = float(0.5 * (act[1] + 1.0)); prob = float(0.5 * (act[2] + 1.0))
         arrest = arrest * 0.6 if prev_touched else min(1.0, arrest + 0.15)
