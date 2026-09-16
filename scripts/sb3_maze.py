@@ -136,6 +136,32 @@ class FeedingMazeEnv(gym.Env):
         self._renderer.update_scene(self.d, self._cam); self.frames.append(self._renderer.render().copy())
 
 
+try:
+    from flybrain.runlog import log as _rlog, result as _rresult
+except Exception:
+    def _rlog(*a, **k): pass
+    def _rresult(*a, **k): pass
+
+
+def _snapshot(model, wall_half_y, food_mode, tag, fed, net):
+    """Render a short clip of the CURRENT policy and push it + metrics to the live dashboard."""
+    try:
+        import imageio.v2 as imageio
+        env = FeedingMazeEnv(wall_half_y=wall_half_y, food_mode=food_mode, record=True)
+        obs, _ = env.reset(seed=99); done = False; steps = 0
+        while not done and steps < 90:      # ~1.8 s snapshot
+            act, _ = model.predict(obs, deterministic=True)
+            obs, r, term, trunc, info = env.step(act); done = term or trunc; steps += 1
+        out = ROOT / "outputs/walk-learning/clips"; out.mkdir(parents=True, exist_ok=True)
+        path = out / (time.strftime("%Y%m%dT%H%M%SZ") + f"-live-{tag}.mp4")
+        if env.frames:
+            imageio.mimsave(path, env.frames, fps=int(1000 / MZ.CONTROL_MS), quality=5, macro_block_size=8)
+            _rresult(f"live: {tag} wall {wall_half_y:.1f}", clip=f"walk-learning/clips/{path.name}",
+                     fed=f"{fed}/8", net=f"{net:.1f}")
+    except Exception:
+        pass
+
+
 def _eval(model, wall_half_y, food_mode, n=8):
     fed = 0; nets = []
     for i in range(n):
@@ -160,6 +186,8 @@ def main() -> int:
             model.learn(25_000, reset_num_timesteps=(done_steps == 0), progress_bar=False)
             fed, net = _eval(model, 0.05, "ahead", n=8)
             print(f"[gate] steps {done_steps + 25_000:>7} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
+            _rlog(f"gate {done_steps + 25_000} steps: fed {fed}/8 net {net:.2f}", kind="train")
+            _snapshot(model, 0.05, "ahead", "gate", fed, net)
         model.save(str(ROOT / "outputs/walk-learning/sb3_gate"))
         wall, food_mode = 0.05, "ahead"
     else:
@@ -179,6 +207,8 @@ def main() -> int:
                 model.learn(25_000, reset_num_timesteps=False, progress_bar=False)
                 fed, net = _eval(model, lvl, "behind", n=8)
                 print(f"[maze] wall {lvl:.1f} chunk {chunk} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
+                _rlog(f"maze wall {lvl:.1f} chunk {chunk}: fed {fed}/8 net {net:.2f}", kind="train")
+                _snapshot(model, lvl, "behind", f"maze-w{lvl:.1f}", fed, net)
                 if fed >= 6:                             # mastered this wall -> grow it
                     advanced = True; break
             if not advanced:
