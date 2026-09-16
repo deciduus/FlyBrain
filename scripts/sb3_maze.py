@@ -262,14 +262,27 @@ def main() -> int:
     else:
         # incremental curriculum: grow the wall as the fly reliably feeds behind it
         levels = [0.3, 0.5, 0.7, 0.9, 1.1, 1.3, MZ.WALL_HALF_Y]
-        model = None
-        for lvl in levels:
-            cb.wall = lvl
+        prog = ROOT / "outputs/walk-learning/maze_progress.jsonl"   # persistent history for visibility + resume
+        # RESUME: pick up after the highest wall already mastered (checkpoints persist across restarts)
+        model = None; resume_ck = None; start_idx = 0
+        for i, lvl in enumerate(levels):
+            ck = ROOT / f"outputs/walk-learning/sb3_maze_w{lvl:.1f}.zip"
+            if ck.exists():
+                resume_ck = ck; start_idx = i + 1
+        if resume_ck is not None:
+            nxt = levels[start_idx] if start_idx < len(levels) else levels[-1]
+            print(f"[maze] RESUMING: mastered up to wall {levels[start_idx-1]:.1f}, continuing from {nxt:.1f}", flush=True)
+            _rlog(f"resume: mastered up to wall {levels[start_idx-1]:.1f}", kind="train")
+        for idx in range(start_idx, len(levels)):
+            lvl = levels[idx]; cb.wall = lvl
             env = _venv(lvl, "behind")
             if model is None:
-                model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
-                            ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
-                            policy_kwargs=dict(net_arch=[64, 64]), seed=0)
+                if resume_ck is not None:
+                    model = PPO.load(str(resume_ck), env=env); print(f"[maze] loaded {resume_ck.name}", flush=True)
+                else:
+                    model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
+                                ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
+                                policy_kwargs=dict(net_arch=[64, 64]), seed=0)
             else:
                 model.set_env(env)
             advanced = False
@@ -278,8 +291,14 @@ def main() -> int:
                 fed, net = _eval(model, lvl, "behind", n=8)
                 print(f"[maze] wall {lvl:.1f} chunk {chunk} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
                 _rlog(f"maze wall {lvl:.1f} chunk {chunk}: fed {fed}/8 net {net:.2f}", kind="train")
+                try:                                     # persistent progress history (visibility + audit)
+                    with open(prog, "a", encoding="utf-8") as fh:
+                        fh.write(_json.dumps({"ts": time.time(), "wall": lvl, "chunk": chunk, "fed": fed, "net": round(net, 2)}) + "\n")
+                except Exception:
+                    pass
                 _snapshot(model, lvl, "behind", f"maze-w{lvl:.1f}", fed, net)
-                if fed >= 6:                             # mastered this wall -> SAVE it, then grow
+                model.save(str(ROOT / "outputs/walk-learning/live_latest"))   # always keep the latest (resumable)
+                if fed >= 6:                             # mastered this wall -> SAVE checkpoint, then grow
                     ckpt = ROOT / f"outputs/walk-learning/sb3_maze_w{lvl:.1f}"
                     model.save(str(ckpt))
                     print(f"[maze] saved checkpoint {ckpt.name} (fed {fed}/8)", flush=True)
@@ -288,7 +307,8 @@ def main() -> int:
             if not advanced:
                 print(f"[maze] stalled at wall {lvl:.1f} (fed {fed}/8) -- not advancing", flush=True)
                 break
-        model.save(str(ROOT / "outputs/walk-learning/sb3_maze"))
+        if model is not None:
+            model.save(str(ROOT / "outputs/walk-learning/sb3_maze"))
         wall, food_mode = MZ.WALL_HALF_Y, "behind"
     # demo clip at the hardest level reached
     env = FeedingMazeEnv(wall_half_y=wall, food_mode=food_mode, record=True)
