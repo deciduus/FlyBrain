@@ -271,7 +271,7 @@ def main() -> int:
         # RESUME: pick up after the highest wall already mastered (checkpoints persist across restarts)
         model = None; resume_ck = None; start_idx = 0
         for i, lvl in enumerate(levels):
-            ck = ROOT / f"outputs/walk-learning/sb3_maze_w{lvl:.1f}.zip"
+            ck = ROOT / f"outputs/walk-learning/sb3_maze_w{int(round(lvl*10)):02d}.zip"
             if ck.exists():
                 resume_ck = ck; start_idx = i + 1
         if resume_ck is not None:
@@ -304,7 +304,7 @@ def main() -> int:
                 _snapshot(model, lvl, "behind", f"maze-w{lvl:.1f}", fed, net)
                 model.save(str(ROOT / "outputs/walk-learning/live_latest"))   # always keep the latest (resumable)
                 if fed >= 6:                             # mastered this wall -> SAVE checkpoint, then grow
-                    ckpt = ROOT / f"outputs/walk-learning/sb3_maze_w{lvl:.1f}"
+                    ckpt = ROOT / f"outputs/walk-learning/sb3_maze_w{int(round(lvl*10)):02d}"
                     model.save(str(ckpt))
                     print(f"[maze] saved checkpoint {ckpt.name} (fed {fed}/8)", flush=True)
                     _rlog(f"checkpoint saved: wall {lvl:.1f} mastered ({fed}/8)", kind="train")
