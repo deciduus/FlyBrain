@@ -35,6 +35,35 @@ import scripts.maze_feed as MZ
 
 REWARD_SCALE = 12.0
 PROGRESS_SHAPE = 0.15
+N_ENVS = 6                  # parallel simulators (honest speedup: collect from many flies across cores)
+
+
+def _ensure_dashboard(port=8770):
+    """Auto-launch the live dashboard if it is not already up -- the run brings its own view."""
+    import socket, subprocess
+    try:
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                print(f"[dashboard] already live -> http://localhost:{port}", flush=True); return
+        dash = ROOT / "scripts" / "live_dashboard.py"
+        if dash.exists():
+            subprocess.Popen([sys.executable, str(dash)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             cwd=str(ROOT))
+            print(f"[dashboard] launched -> http://localhost:{port}", flush=True)
+    except Exception as e:
+        print(f"[dashboard] could not auto-launch ({e})", flush=True)
+
+
+def _make_env(wall_half_y, food_mode):
+    def _f():
+        return FeedingMazeEnv(wall_half_y=wall_half_y, food_mode=food_mode)
+    return _f
+
+
+def _venv(wall_half_y, food_mode):
+    from stable_baselines3.common.vec_env import SubprocVecEnv
+    return SubprocVecEnv([_make_env(wall_half_y, food_mode) for _ in range(N_ENVS)])
 
 
 class FeedingMazeEnv(gym.Env):
@@ -177,9 +206,10 @@ def _eval(model, wall_half_y, food_mode, n=8):
 def main() -> int:
     from stable_baselines3 import PPO
     mode = sys.argv[1] if len(sys.argv) > 1 else "gate"
+    _ensure_dashboard()      # the run brings its own live view up -> http://localhost:8770
     if mode == "gate":
-        env = FeedingMazeEnv(wall_half_y=0.05, food_mode="ahead")
-        model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
+        env = _venv(0.05, "ahead")
+        model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
                     ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
                     policy_kwargs=dict(net_arch=[64, 64]), seed=0)
         for done_steps in range(0, 200_000, 25_000):
@@ -195,9 +225,9 @@ def main() -> int:
         levels = [0.3, 0.5, 0.7, 0.9, 1.1, 1.3, MZ.WALL_HALF_Y]
         model = None
         for lvl in levels:
-            env = FeedingMazeEnv(wall_half_y=lvl, food_mode="behind")
+            env = _venv(lvl, "behind")
             if model is None:
-                model = PPO("MlpPolicy", env, n_steps=2048, batch_size=256, gae_lambda=0.95, gamma=0.99,
+                model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
                             ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
                             policy_kwargs=dict(net_arch=[64, 64]), seed=0)
             else:
