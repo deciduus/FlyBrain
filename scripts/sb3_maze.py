@@ -38,6 +38,40 @@ PROGRESS_SHAPE = 0.15
 N_ENVS = 6                  # parallel simulators (honest speedup: collect from many flies across cores)
 
 
+import json as _json
+
+
+def _ensure_viewer():
+    """Auto-launch the live viewer (plays the current policy continuously to the hero)."""
+    import subprocess
+    try:
+        v = ROOT / "scripts" / "live_viewer.py"
+        if v.exists():
+            subprocess.Popen([sys.executable, str(v)], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, cwd=str(ROOT))
+            print("[viewer] launched (live policy view)", flush=True)
+    except Exception as e:
+        print(f"[viewer] could not auto-launch ({e})", flush=True)
+
+
+def _live_callback():
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    class _LiveSave(BaseCallback):
+        def __init__(self):
+            super().__init__(); self.wall = 0.05
+        def _on_step(self):
+            return True
+        def _on_rollout_end(self):
+            try:                                    # save latest policy + status for the viewer, every rollout
+                self.model.save(str(ROOT / "outputs/walk-learning/live_latest"))
+                (ROOT / "outputs/walk-learning/live_status.json").write_text(
+                    _json.dumps({"wall": self.wall, "timesteps": int(self.num_timesteps)}), encoding="utf-8")
+            except Exception:
+                pass
+    return _LiveSave()
+
+
 def _ensure_dashboard(port=8770):
     """Auto-launch the live dashboard if it is not already up -- the run brings its own view."""
     import socket, subprocess
@@ -207,13 +241,15 @@ def main() -> int:
     from stable_baselines3 import PPO
     mode = sys.argv[1] if len(sys.argv) > 1 else "gate"
     _ensure_dashboard()      # the run brings its own live view up -> http://localhost:8770
+    _ensure_viewer()         # continuously plays the current policy to the dashboard hero
+    cb = _live_callback()
     if mode == "gate":
         env = _venv(0.05, "ahead")
         model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
                     ent_coef=0.01, learning_rate=3e-4, n_epochs=10, verbose=0,
                     policy_kwargs=dict(net_arch=[64, 64]), seed=0)
         for done_steps in range(0, 200_000, 25_000):
-            model.learn(25_000, reset_num_timesteps=(done_steps == 0), progress_bar=False)
+            model.learn(25_000, reset_num_timesteps=(done_steps == 0), progress_bar=False, callback=cb)
             fed, net = _eval(model, 0.05, "ahead", n=8)
             print(f"[gate] steps {done_steps + 25_000:>7} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
             _rlog(f"gate {done_steps + 25_000} steps: fed {fed}/8 net {net:.2f}", kind="train")
@@ -225,6 +261,7 @@ def main() -> int:
         levels = [0.3, 0.5, 0.7, 0.9, 1.1, 1.3, MZ.WALL_HALF_Y]
         model = None
         for lvl in levels:
+            cb.wall = lvl
             env = _venv(lvl, "behind")
             if model is None:
                 model = PPO("MlpPolicy", env, n_steps=512, batch_size=256, gae_lambda=0.95, gamma=0.99,
@@ -234,7 +271,7 @@ def main() -> int:
                 model.set_env(env)
             advanced = False
             for chunk in range(6):                       # up to 6 x 25k per level
-                model.learn(25_000, reset_num_timesteps=False, progress_bar=False)
+                model.learn(25_000, reset_num_timesteps=False, progress_bar=False, callback=cb)
                 fed, net = _eval(model, lvl, "behind", n=8)
                 print(f"[maze] wall {lvl:.1f} chunk {chunk} : fed {fed}/8  mean net-energy {net:.2f}", flush=True)
                 _rlog(f"maze wall {lvl:.1f} chunk {chunk}: fed {fed}/8 net {net:.2f}", kind="train")
